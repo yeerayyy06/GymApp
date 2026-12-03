@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../shared/widgets/app_gradients.dart';
+import '../../../core/app_theme.dart';
+import '../../../shared/widgets/app_card.dart';
+import '../../../shared/widgets/liquid_glass.dart';
 import '../../workout/providers/workout_providers.dart';
 import '../data/routine_models.dart';
 import '../data/routine_templates.dart';
@@ -10,83 +12,56 @@ import '../providers/routine_providers.dart';
 class TemplatePickerSheet extends ConsumerWidget {
   const TemplatePickerSheet({super.key});
 
-  static const _gradients = [
-    AppGradients.fire,
-    AppGradients.ocean,
-    AppGradients.forest,
-    AppGradients.violet,
-    AppGradients.sunset,
-    AppGradients.sky,
-  ];
-
   static Future<bool> show(BuildContext context) async {
-    final result = await showModalBottomSheet<bool>(
+    final height = MediaQuery.of(context).size.height * 0.86;
+    final result = await showGlassSheet<bool>(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      builder: (_) => const TemplatePickerSheet(),
+      builder: (_) => SizedBox(height: height, child: const TemplatePickerSheet()),
     );
     return result ?? false;
   }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return DraggableScrollableSheet(
-      expand: false,
-      initialChildSize: 0.7,
-      minChildSize: 0.4,
-      maxChildSize: 0.95,
-      builder: (context, scrollController) {
-        return Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Plantillas de rutinas',
-                style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -0.3,
-                    ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                'Empieza con una rutina común. Podrás editarla después.',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-              const SizedBox(height: 14),
-              Expanded(
-                child: ListView.separated(
-                  controller: scrollController,
-                  itemCount: routineTemplates.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 10),
-                  itemBuilder: (context, i) {
-                    final t = routineTemplates[i];
-                    return _TemplateCard(
-                      template: t,
-                      gradient: _gradients[t.colorIndex % _gradients.length],
-                      onInstall: () async {
-                        final created =
-                            await _install(ref, t, context);
-                        if (!context.mounted) return;
-                        if (created != null) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('Rutina "${t.name}" creada'),
-                            ),
-                          );
-                          Navigator.of(context).pop(true);
-                        }
-                      },
-                    );
-                  },
-                ),
-              ),
-            ],
+    final text = Theme.of(context).textTheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
+          child: Text('Plantillas', style: text.titleLarge),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+          child: Text(
+            'Rutinas probadas para empezar. Podrás editarlas después.',
+            style: text.bodySmall,
           ),
-        );
-      },
+        ),
+        Expanded(
+          child: ListView.separated(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 24),
+            itemCount: routineTemplates.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 10),
+            itemBuilder: (context, i) {
+              final t = routineTemplates[i];
+              return _TemplateCard(
+                template: t,
+                onInstall: () async {
+                  final created = await _install(ref, t, context);
+                  if (!context.mounted) return;
+                  if (created != null) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Rutina "${t.name}" añadida')),
+                    );
+                    Navigator.of(context).pop(true);
+                  }
+                },
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 
@@ -131,89 +106,48 @@ class TemplatePickerSheet extends ConsumerWidget {
 }
 
 class _TemplateCard extends StatelessWidget {
-  const _TemplateCard({
-    required this.template,
-    required this.gradient,
-    required this.onInstall,
-  });
+  const _TemplateCard({required this.template, required this.onInstall});
 
   final RoutineTemplate template;
-  final Gradient gradient;
   final VoidCallback onInstall;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(14, 12, 12, 14),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
-        gradient: gradient,
-      ),
+    final text = Theme.of(context).textTheme;
+    final sets = template.exercises.fold<int>(0, (a, e) => a + e.targetSets);
+    return AppCard(
+      color: AppColors.surface2,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Text(
-                template.icon,
-                style: const TextStyle(fontSize: 22),
-              ),
-              const SizedBox(width: 8),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      template.name,
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: -0.3,
-                          ),
-                    ),
-                    Text(
-                      template.description,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: Colors.white.withValues(alpha: 0.85),
-                          ),
-                    ),
+                    Text(template.name, style: text.titleMedium),
+                    Text(template.description, style: text.bodySmall),
                   ],
                 ),
               ),
+              const SizedBox(width: 12),
               FilledButton.tonal(
                 onPressed: onInstall,
-                style: FilledButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  backgroundColor: Colors.white.withValues(alpha: 0.22),
-                  foregroundColor: Colors.white,
-                ),
-                child: const Text('Instalar'),
+                style: FilledButton.styleFrom(minimumSize: const Size(0, 36)),
+                child: const Text('Añadir'),
               ),
             ],
           ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final ex in template.exercises)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(6),
-                    color: Colors.white.withValues(alpha: 0.2),
-                  ),
-                  child: Text(
-                    '${ex.exerciseName} · ${ex.targetSets}×${ex.targetRepsMin}-${ex.targetRepsMax}',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-            ],
+          const SizedBox(height: 10),
+          Text(
+            template.exercises.map((e) => e.exerciseName).join(' · '),
+            style: text.bodySmall?.copyWith(color: AppColors.label),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '${template.exercises.length} ejercicios · $sets series',
+            style: text.labelMedium,
           ),
         ],
       ),

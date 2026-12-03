@@ -3,12 +3,18 @@ import 'dart:math' as math;
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 
+import '../../core/app_theme.dart';
+import '../date_labels.dart';
+import 'app_card.dart';
+
 class ChartPoint {
   const ChartPoint({required this.time, required this.value});
   final DateTime time;
   final double value;
 }
 
+/// Gráfico de evolución al estilo de Salud: valor actual grande con su
+/// variación en el periodo y una línea limpia con ejes discretos.
 class LineChartCard extends StatelessWidget {
   const LineChartCard({
     super.key,
@@ -16,10 +22,13 @@ class LineChartCard extends StatelessWidget {
     required this.icon,
     required this.points,
     this.unit = '',
-    this.emptyMessage = 'Necesitas al menos 2 registros para ver la evolución',
-    this.height = 200,
-    this.daysWindow = 90,
+    this.emptyMessage = 'Aún no hay datos suficientes',
+    this.height = 150,
+    this.daysWindow = 30,
     this.valueFormatter,
+    this.color,
+    this.padding = const EdgeInsets.fromLTRB(AppSpace.page, 10, AppSpace.page, 0),
+    this.lowerIsBetter = false,
   });
 
   final String title;
@@ -30,71 +39,71 @@ class LineChartCard extends StatelessWidget {
   final double height;
   final int daysWindow;
   final String Function(double value)? valueFormatter;
+  final Color? color;
+  final EdgeInsetsGeometry padding;
 
-  String _fmtValue(double v) {
-    if (valueFormatter != null) return valueFormatter!(v);
-    if (v == v.roundToDouble()) return v.toStringAsFixed(0);
-    return v.toStringAsFixed(1);
-  }
+  /// Para métricas donde bajar es bueno (no cambia colores, solo el
+  /// signo con el que se lee la variación).
+  final bool lowerIsBetter;
+
+  String _fmt(double v) => valueFormatter?.call(v) ?? decimal(v);
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-
-    final cutoff = DateTime.now().subtract(Duration(days: daysWindow));
-    final filtered = points
-        .where((p) => p.time.isAfter(cutoff))
-        .toList()
+    final c = color ?? Theme.of(context).colorScheme.primary;
+    final text = Theme.of(context).textTheme;
+    final now = DateTime.now();
+    final cutoff = DateTime(now.year, now.month, now.day - daysWindow);
+    final data = points.where((p) => p.time.isAfter(cutoff)).toList()
       ..sort((a, b) => a.time.compareTo(b.time));
 
-    return Container(
-      margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(14),
-        color: scheme.surfaceContainerHigh,
-        border: Border.all(
-          color: scheme.outlineVariant.withValues(alpha: 0.3),
-        ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+    final window = daysWindow >= 360
+        ? '${(daysWindow / 365).round()} año'
+        : daysWindow >= 60
+            ? '${(daysWindow / 30).round()} meses'
+            : '$daysWindow días';
+
+    Widget? headline;
+    if (data.isNotEmpty) {
+      final last = data.last;
+      final delta = data.length > 1 ? last.value - data.first.value : null;
+      headline = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          MetricText(value: _fmt(last.value), unit: unit.trim()),
+          Text(
+            delta == null || delta.abs() < 0.05
+                ? 'Último registro · ${shortDate(last.time)}'
+                : '${delta > 0 ? '+' : '−'}${_fmt(delta.abs())}${unit.trim().isEmpty ? '' : ' ${unit.trim()}'} en $window',
+            style: text.labelMedium,
+          ),
+        ],
+      );
+    }
+
+    return Padding(
+      padding: padding,
+      child: AppCard(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Icon(icon, size: 18, color: scheme.primary),
-                const SizedBox(width: 8),
-                Text(
-                  title,
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.3,
-                      ),
-                ),
-                const Spacer(),
-                Text(
-                  '${daysWindow}d',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
+            CardHeader(icon: icon, title: title, color: c, trailing: window),
+            if (headline != null) ...[
+              const SizedBox(height: 10),
+              headline,
+            ],
+            const SizedBox(height: 14),
             SizedBox(
               height: height,
-              child: filtered.length < 2
+              child: data.length < 2
                   ? Center(
                       child: Text(
                         emptyMessage,
                         textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: scheme.onSurfaceVariant,
-                            ),
+                        style: text.bodySmall,
                       ),
                     )
-                  : _buildChart(context, filtered, scheme),
+                  : _chart(context, data, c),
             ),
           ],
         ),
@@ -102,27 +111,18 @@ class LineChartCard extends StatelessWidget {
     );
   }
 
-  Widget _buildChart(
-    BuildContext context,
-    List<ChartPoint> data,
-    ColorScheme scheme,
-  ) {
+  Widget _chart(BuildContext context, List<ChartPoint> data, Color c) {
+    final text = Theme.of(context).textTheme;
     final values = data.map((p) => p.value).toList();
     final minVal = values.reduce(math.min);
     final maxVal = values.reduce(math.max);
-    final range = maxVal - minVal;
-    final pad = math.max(range * 0.15, 1.0);
+    final pad = math.max((maxVal - minVal) * 0.2, 0.5);
     final minY = minVal - pad;
     final maxY = maxVal + pad;
-
     final minX = data.first.time.millisecondsSinceEpoch.toDouble();
     final maxX = data.last.time.millisecondsSinceEpoch.toDouble();
-    final spanMs = math.max(maxX - minX, 1.0);
-
-    final spots = data
-        .map((p) =>
-            FlSpot(p.time.millisecondsSinceEpoch.toDouble(), p.value))
-        .toList(growable: false);
+    final span = math.max(maxX - minX, 1.0);
+    final axis = text.labelSmall?.tabular.copyWith(color: AppColors.label3);
 
     return LineChart(
       LineChartData(
@@ -133,39 +133,29 @@ class LineChartCard extends StatelessWidget {
         gridData: FlGridData(
           show: true,
           drawVerticalLine: false,
-          horizontalInterval: (maxY - minY) / 4,
-          getDrawingHorizontalLine: (_) => FlLine(
-            color: scheme.outlineVariant.withValues(alpha: 0.25),
-            strokeWidth: 1,
+          horizontalInterval: (maxY - minY) / 3,
+          getDrawingHorizontalLine: (_) => const FlLine(
+            color: AppColors.separator,
+            strokeWidth: 0.6,
+            dashArray: [3, 4],
           ),
         ),
         borderData: FlBorderData(show: false),
         titlesData: FlTitlesData(
-          topTitles: const AxisTitles(
-            sideTitles: SideTitles(showTitles: false),
-          ),
-          rightTitles: const AxisTitles(
-            sideTitles: SideTitles(showTitles: false),
-          ),
-          leftTitles: AxisTitles(
+          topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+          leftTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+          rightTitles: AxisTitles(
             sideTitles: SideTitles(
               showTitles: true,
-              reservedSize: 38,
-              interval: (maxY - minY) / 4,
+              reservedSize: 40,
+              interval: (maxY - minY) / 3,
               getTitlesWidget: (value, meta) {
                 if (value == meta.min || value == meta.max) {
                   return const SizedBox.shrink();
                 }
                 return Padding(
-                  padding: const EdgeInsets.only(right: 4),
-                  child: Text(
-                    _fmtValue(value),
-                    style: TextStyle(
-                      fontSize: 10,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                    textAlign: TextAlign.right,
-                  ),
+                  padding: const EdgeInsets.only(left: 8),
+                  child: Text(_fmt(value), style: axis),
                 );
               },
             ),
@@ -173,21 +163,19 @@ class LineChartCard extends StatelessWidget {
           bottomTitles: AxisTitles(
             sideTitles: SideTitles(
               showTitles: true,
-              reservedSize: 22,
-              interval: spanMs / 3,
+              reservedSize: 24,
+              interval: span / 2,
               getTitlesWidget: (value, meta) {
-                final date = DateTime.fromMillisecondsSinceEpoch(
-                  value.toInt(),
-                );
+                // Solo inicio, mitad y final: evita etiquetas solapadas.
+                final mid = minX + span / 2;
+                final keep = value == meta.min ||
+                    value == meta.max ||
+                    (value - mid).abs() < span * 0.02;
+                if (!keep) return const SizedBox.shrink();
+                final d = DateTime.fromMillisecondsSinceEpoch(value.toInt());
                 return Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text(
-                    '${date.day}/${date.month}',
-                    style: TextStyle(
-                      fontSize: 10,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(shortDate(d), style: axis),
                 );
               },
             ),
@@ -195,36 +183,52 @@ class LineChartCard extends StatelessWidget {
         ),
         lineTouchData: LineTouchData(
           touchTooltipData: LineTouchTooltipData(
-            getTooltipColor: (_) =>
-                scheme.inverseSurface.withValues(alpha: 0.92),
+            getTooltipColor: (_) => AppColors.surface3,
+            tooltipRoundedRadius: 10,
             getTooltipItems: (touched) => touched.map((t) {
-              final date = DateTime.fromMillisecondsSinceEpoch(t.x.toInt());
+              final d = DateTime.fromMillisecondsSinceEpoch(t.x.toInt());
               return LineTooltipItem(
-                '${_fmtValue(t.y)}$unit\n${date.day}/${date.month}/${date.year}',
-                TextStyle(
-                  color: scheme.onInverseSurface,
+                '${_fmt(t.y)}$unit\n',
+                const TextStyle(
+                  color: AppColors.label,
                   fontWeight: FontWeight.w600,
-                  fontSize: 12,
+                  fontSize: 13,
                 ),
+                children: [
+                  TextSpan(
+                    text: shortDate(d),
+                    style: const TextStyle(
+                      color: AppColors.label2,
+                      fontWeight: FontWeight.w400,
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
               );
             }).toList(),
           ),
         ),
         lineBarsData: [
           LineChartBarData(
-            spots: spots,
-            color: scheme.primary,
-            barWidth: 2.5,
-            isCurved: false,
+            spots: [
+              for (final p in data)
+                FlSpot(p.time.millisecondsSinceEpoch.toDouble(), p.value),
+            ],
+            color: c,
+            barWidth: 2.2,
+            isCurved: true,
+            curveSmoothness: 0.18,
+            preventCurveOverShooting: true,
             isStrokeCapRound: true,
             dotData: FlDotData(
-              show: spots.length <= 30,
-              getDotPainter: (spot, percent, bar, index) =>
-                  FlDotCirclePainter(
-                radius: 3,
-                color: scheme.primary,
-                strokeColor: scheme.surfaceContainerHigh,
-                strokeWidth: 1.5,
+              show: true,
+              checkToShowDot: (spot, bar) =>
+                  bar.spots.length <= 24 || spot == bar.spots.last,
+              getDotPainter: (spot, percent, bar, index) => FlDotCirclePainter(
+                radius: index == bar.spots.length - 1 ? 4 : 2.4,
+                color: c,
+                strokeColor: AppColors.surface1,
+                strokeWidth: index == bar.spots.length - 1 ? 2 : 0,
               ),
             ),
             belowBarData: BarAreaData(
@@ -232,10 +236,7 @@ class LineChartCard extends StatelessWidget {
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                colors: [
-                  scheme.primary.withValues(alpha: 0.22),
-                  scheme.primary.withValues(alpha: 0),
-                ],
+                colors: [c.withValues(alpha: 0.18), c.withValues(alpha: 0)],
               ),
             ),
           ),

@@ -1,548 +1,506 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/app_theme.dart';
+import '../../core/database/app_database.dart';
+import '../../core/providers/data_providers.dart';
 import '../../core/providers/settings_providers.dart';
+import '../../core/services/backup_service.dart';
+import '../../core/services/file_io.dart';
 import '../../core/services/notification_service.dart';
 import '../../core/services/settings_service.dart';
-import '../../shared/widgets/blurred_dialog.dart';
+import '../../core/utils/formatters.dart';
+import '../../shared/share/share_file.dart';
+import '../../shared/widgets/action_sheet.dart';
+import '../../shared/widgets/grouped_list.dart';
+import '../../shared/widgets/large_title_page.dart';
+import '../../shared/widgets/liquid_glass.dart';
+import '../../shared/widgets/segmented_control.dart';
+import '../history/providers/history_providers.dart';
+import '../routines/providers/routine_providers.dart';
+import '../workout/providers/rest_timer_provider.dart';
+import '../workout/providers/workout_providers.dart';
+
+String restLabel(int seconds) {
+  final m = seconds ~/ 60;
+  final s = seconds % 60;
+  return '$m:${s.toString().padLeft(2, '0')}';
+}
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
 
+  void _snack(BuildContext context, String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _toggleNotifications(
+      BuildContext context, WidgetRef ref, bool value) async {
+    if (value) {
+      final granted = await WebNotificationService.requestPermission();
+      if (!granted) {
+        if (context.mounted) {
+          _snack(context, 'El navegador ha denegado el permiso de avisos');
+        }
+        return;
+      }
+    }
+    await ref.read(settingsProvider.notifier).setRestNotificationsEnabled(value);
+  }
+
+  Future<void> _exportSessions(BuildContext context, WidgetRef ref) async {
+    try {
+      final n = await ref.read(csvExportServiceProvider).exportSessions();
+      if (context.mounted) _snack(context, '$n series exportadas');
+    } catch (e) {
+      if (context.mounted) _snack(context, 'No se pudo exportar: $e');
+    }
+  }
+
+  Future<void> _exportBodyweight(BuildContext context, WidgetRef ref) async {
+    try {
+      final n = await ref.read(csvExportServiceProvider).exportBodyweight();
+      if (context.mounted) _snack(context, '$n registros exportados');
+    } catch (e) {
+      if (context.mounted) _snack(context, 'No se pudo exportar: $e');
+    }
+  }
+
+  Future<void> _generateDemo(BuildContext context, WidgetRef ref) async {
+    final ok = await confirmAction(
+      context,
+      title: 'Generar datos de prueba',
+      message:
+          'Se añadirán 90 días de entrenamientos, 3 rutinas y registros de peso para ver la app con uso real.',
+      confirmLabel: 'Generar',
+    );
+    if (!ok) return;
+    final r = await ref.read(demoDataServiceProvider).generate(days: 90);
+    if (context.mounted) {
+      _snack(context,
+          '${r.sessions} entrenamientos, ${r.routines} rutinas y ${r.bodyweightEntries} pesos añadidos');
+    }
+  }
+
+  Future<void> _clearAll(BuildContext context, WidgetRef ref) async {
+    final ok = await confirmAction(
+      context,
+      title: 'Borrar todos los datos',
+      message:
+          'Se eliminarán entrenamientos, rutinas, registros de peso, sueño y agua. El catálogo de ejercicios y los ajustes se conservan. No se puede deshacer.',
+      confirmLabel: 'Borrar todo',
+      destructive: true,
+    );
+    if (!ok) return;
+    ref.read(restTimerProvider.notifier).skip();
+    await ref.read(backupServiceProvider).clearAllData();
+    ref.read(selectedDayProvider.notifier).state = null;
+    ref.invalidate(routineByIdProvider);
+    ref.invalidate(previousExerciseSetsProvider);
+    if (context.mounted) _snack(context, 'Datos borrados');
+  }
+
+  Future<void> _removeDemo(BuildContext context, WidgetRef ref) async {
+    final ok = await confirmAction(
+      context,
+      title: 'Quitar datos de prueba',
+      message: 'Se borrarán solo los entrenamientos, rutinas y pesos generados de prueba. Tus datos reales no se tocan.',
+      confirmLabel: 'Quitar',
+      destructive: true,
+    );
+    if (!ok) return;
+    final r = await ref.read(demoDataServiceProvider).removeDemoData();
+    if (context.mounted) {
+      _snack(context, '${r.sessions} entrenamientos de prueba quitados');
+    }
+  }
+
+  Future<void> _exportBackup(BuildContext context, WidgetRef ref) async {
+    final json = await ref.read(backupServiceProvider).exportJson();
+    if (!context.mounted) return;
+    final fileName = BackupService.fileNameFor(DateTime.now());
+    final kb = (utf8.encode(json).length / 1024).ceil();
+    await showGlassSheet<void>(
+      context: context,
+      builder: (sheetContext) => _BackupReadySheet(
+        fileName: fileName,
+        sizeKb: kb,
+        onSave: () async {
+          // Primero la hoja de compartir (en iPhone: Guardar en Archivos);
+          // si el navegador no la tiene, descarga normal.
+          final outcome = await shareTextFile(fileName: fileName, content: json);
+          if (outcome == ShareOutcome.cancelled) return;
+          if (outcome == ShareOutcome.unavailable) {
+            await saveTextFile(fileName: fileName, content: json);
+          }
+          await ref.read(settingsProvider.notifier).recordBackupExported();
+          if (sheetContext.mounted) Navigator.of(sheetContext).pop();
+          if (context.mounted) _snack(context, 'Copia de seguridad guardada');
+        },
+      ),
+    );
+  }
+
+  Future<void> _restoreBackup(BuildContext context, WidgetRef ref) async {
+    // El selector de archivos tiene que abrirse dentro del propio toque.
+    final content = await pickTextFile();
+    if (content == null || !context.mounted) return;
+    final service = ref.read(backupServiceProvider);
+    final BackupSummary preview;
+    try {
+      preview = service.previewJson(content);
+    } on BackupFormatException catch (e) {
+      _snack(context, e.message);
+      return;
+    }
+    final when = preview.exportedAt == null
+        ? ''
+        : ' de ${relativeDayLabel(preview.exportedAt!, DateTime.now()).toLowerCase()}';
+    final ok = await confirmAction(
+      context,
+      title: 'Restaurar copia$when',
+      message:
+          'Contiene ${preview.sessions} entrenamientos, ${preview.routines} rutinas y '
+          '${preview.bodyweightEntries} registros de peso. Sustituirá todos los datos '
+          'y ajustes actuales.',
+      confirmLabel: 'Restaurar',
+      destructive: true,
+    );
+    if (!ok) return;
+    try {
+      ref.read(restTimerProvider.notifier).skip();
+      final r = await service.importJson(content);
+      ref.read(selectedDayProvider.notifier).state = null;
+      ref.invalidate(routineByIdProvider);
+      ref.invalidate(previousExerciseSetsProvider);
+      if (context.mounted) {
+        _snack(context,
+            'Copia restaurada: ${r.sessions} entrenamientos, ${r.routines} rutinas y ${r.bodyweightEntries} pesos');
+      }
+    } on BackupFormatException catch (e) {
+      if (context.mounted) _snack(context, e.message);
+    } catch (e) {
+      if (context.mounted) _snack(context, 'No se pudo restaurar: $e');
+    }
+  }
+
+  void _storageInfo(BuildContext context, StorageStatus? status) {
+    final String body;
+    if (status == null) {
+      body = 'Comprobando dónde se guardan tus datos…';
+    } else if (status.isVolatile) {
+      body = 'Este navegador no está guardando los datos (¿modo privado?). '
+          'Todo se perderá al cerrar la app. Exporta una copia ahora.';
+    } else if (status.isPersisted == true) {
+      body = 'Tus datos están en ${status.implementationLabel.toLowerCase()} y '
+          'el navegador no los borrará automáticamente. Aun así, guarda una '
+          'copia de vez en cuando por si cambias de móvil.';
+    } else {
+      body = 'Tus datos están en ${status.implementationLabel.toLowerCase()}, '
+          'pero el sistema podría borrarlos si se queda sin espacio o si '
+          'quitas la app de la pantalla de inicio. Exporta copias a menudo.';
+    }
+    showGlassSheet<void>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 20, 24, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Almacenamiento', style: Theme.of(sheetContext).textTheme.titleLarge),
+              const SizedBox(height: 8),
+              Text(body,
+                  style: Theme.of(sheetContext)
+                      .textTheme
+                      .bodyMedium
+                      ?.copyWith(color: AppColors.label2)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(settingsProvider);
-    final scheme = Theme.of(context).colorScheme;
+    final notifier = ref.read(settingsProvider.notifier);
+    final overrides = settings.exerciseRestSeconds;
+    final storage = ref.watch(storageStatusProvider).valueOrNull;
+    final hasDemo = ref.watch(hasDemoDataProvider).valueOrNull ?? false;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Ajustes'),
-      ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
-        children: [
-          _SectionHeader(title: 'Entrenamiento', icon: Icons.fitness_center_rounded),
-          _SettingsCard(
+    return LargeTitlePage(
+      showBack: true,
+      title: 'Ajustes',
+      slivers: [
+        SliverToBoxAdapter(
+          child: GroupedSection(
+            header: 'Entrenamiento',
             children: [
-              _RestSlider(
+              _RestRow(
                 seconds: settings.defaultRestSeconds,
-                onChanged: (value) async {
-                  await ref
-                      .read(settingsProvider.notifier)
-                      .setDefaultRestSeconds(value);
-                },
+                onChanged: notifier.setDefaultRestSeconds,
               ),
-              Divider(
-                color: scheme.outlineVariant.withValues(alpha: 0.4),
-                height: 1,
-                indent: 16,
-                endIndent: 16,
+              GroupedTile(
+                icon: Icons.notifications_rounded,
+                iconColor: AppColors.red,
+                title: 'Aviso al terminar el descanso',
+                subtitle: WebNotificationService.isSupported
+                    ? 'Notificación si la app está en segundo plano'
+                    : 'No disponible en este navegador',
+                trailing: Switch.adaptive(
+                  value: settings.restNotificationsEnabled,
+                  activeTrackColor: AppColors.green,
+                  onChanged: WebNotificationService.isSupported
+                      ? (v) => _toggleNotifications(context, ref, v)
+                      : null,
+                ),
               ),
-              SwitchListTile(
-                value: settings.restNotificationsEnabled,
-                title: const Text('Notificaciones de descanso'),
-                subtitle: Text(
-                  WebNotificationService.isSupported
-                      ? 'Aviso del navegador cuando el descanso acaba'
-                      : 'No soportado en esta plataforma',
-                  style: Theme.of(context).textTheme.bodySmall,
+              if (overrides.isNotEmpty)
+                GroupedTile(
+                  icon: Icons.tune_rounded,
+                  iconColor: AppColors.gray,
+                  title: 'Descansos por ejercicio',
+                  value: '${overrides.length}',
+                  onTap: () => _showOverrides(context),
                 ),
-                onChanged: WebNotificationService.isSupported
-                    ? (value) async {
-                        if (value) {
-                          final granted =
-                              await WebNotificationService.requestPermission();
-                          if (!granted) {
-                            if (!context.mounted) return;
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'Permiso de notificaciones denegado por el navegador',
-                                ),
-                              ),
-                            );
-                            return;
-                          }
-                        }
-                        await ref
-                            .read(settingsProvider.notifier)
-                            .setRestNotificationsEnabled(value);
-                      }
-                    : null,
-                contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 14, vertical: 0),
-              ),
-              if (settings.exerciseRestSeconds.isNotEmpty) ...[
-                Divider(
-                  color: scheme.outlineVariant.withValues(alpha: 0.4),
-                  height: 1,
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                  child: Row(
-                    children: [
-                      Text(
-                        'Descansos por ejercicio',
-                        style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                              color: scheme.onSurfaceVariant,
-                            ),
-                      ),
-                      const Spacer(),
-                      TextButton(
-                        onPressed: () => _clearAllOverrides(ref),
-                        child: const Text('Borrar todos'),
-                      ),
-                    ],
-                  ),
-                ),
-                for (final entry in settings.exerciseRestSeconds.entries)
-                  _ExerciseRestRow(
-                    exerciseId: entry.key,
-                    seconds: entry.value,
-                  ),
-              ],
             ],
           ),
-          const SizedBox(height: 24),
-          _SectionHeader(title: 'Unidades', icon: Icons.straighten_rounded),
-          _SettingsCard(
+        ),
+        SliverToBoxAdapter(
+          child: GroupedSection(
+            header: 'Unidades',
+            footer: 'Los pesos se guardan siempre en kilos; cambiar la unidad solo cambia cómo se muestran e introducen.',
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Peso',
-                      style: Theme.of(context).textTheme.bodyMedium,
-                    ),
-                    const SizedBox(height: 8),
-                    SegmentedButton<WeightUnit>(
-                      segments: const [
-                        ButtonSegment(
-                          value: WeightUnit.kg,
-                          label: Text('Kilogramos'),
-                        ),
-                        ButtonSegment(
-                          value: WeightUnit.lbs,
-                          label: Text('Libras'),
-                        ),
-                      ],
-                      selected: {settings.weightUnit},
-                      onSelectionChanged: (selected) async {
-                        await ref
-                            .read(settingsProvider.notifier)
-                            .setWeightUnit(selected.first);
-                      },
-                      showSelectedIcon: false,
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      'De momento solo afecta a la etiqueta — los datos se guardan en kg.',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ],
+                padding: const EdgeInsets.all(12),
+                child: SegmentedControl<WeightUnit>(
+                  segments: const {
+                    WeightUnit.kg: 'Kilogramos',
+                    WeightUnit.lbs: 'Libras',
+                  },
+                  selected: settings.weightUnit,
+                  onChanged: notifier.setWeightUnit,
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 24),
-          _SectionHeader(title: 'Apariencia', icon: Icons.palette_outlined),
-          _SettingsCard(
+        ),
+        SliverToBoxAdapter(
+          child: GroupedSection(
+            header: 'Apariencia',
+            footer: settings.appearanceMode == AppearanceMode.mono
+                ? 'Blanco sobre negro. El color queda para los datos: récords, salud y músculos.'
+                : 'Usa un color de acento en botones y gráficos.',
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                padding: const EdgeInsets.all(12),
+                child: Row(
                   children: [
-                    Text(
-                      'Tema',
-                      style: Theme.of(context).textTheme.bodyMedium,
+                    Expanded(
+                      child: _ThemeOption(
+                        label: 'Monocromo',
+                        accent: AppColors.label,
+                        onAccent: AppColors.background,
+                        selected: settings.appearanceMode == AppearanceMode.mono,
+                        onTap: () => notifier.setAppearanceMode(AppearanceMode.mono),
+                      ),
                     ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _AppearanceOption(
-                            label: 'Monocromo',
-                            selected:
-                                settings.appearanceMode == AppearanceMode.mono,
-                            gradient: const LinearGradient(
-                              colors: [Color(0xFF1C1C1E), Color(0xFFF5F5F7)],
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                            ),
-                            onTap: () => ref
-                                .read(settingsProvider.notifier)
-                                .setAppearanceMode(AppearanceMode.mono),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: _AppearanceOption(
-                            label: 'Color',
-                            selected: settings.appearanceMode ==
-                                AppearanceMode.color,
-                            gradient: LinearGradient(
-                              colors: [
-                                settings.accentColor.seed,
-                                const Color(0xFFEC4899),
-                              ],
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                            ),
-                            onTap: () => ref
-                                .read(settingsProvider.notifier)
-                                .setAppearanceMode(AppearanceMode.color),
-                          ),
-                        ),
-                      ],
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: _ThemeOption(
+                        label: 'Color',
+                        accent: AppTheme.systemAccentNamed(settings.accentColor.name),
+                        onAccent: Colors.white,
+                        selected: settings.appearanceMode == AppearanceMode.color,
+                        onTap: () => notifier.setAppearanceMode(AppearanceMode.color),
+                      ),
                     ),
                   ],
                 ),
               ),
               if (settings.appearanceMode == AppearanceMode.color)
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 14),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
-                        'Color de acento',
-                        style: Theme.of(context).textTheme.bodyMedium,
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          for (final accent in AccentColor.values)
-                            _AccentSwatch(
-                              accent: accent,
-                              selected: settings.accentColor == accent,
-                              onTap: () => ref
-                                  .read(settingsProvider.notifier)
-                                  .setAccentColor(accent),
-                            ),
-                        ],
-                      ),
+                      for (final a in AccentColor.values)
+                        _Swatch(
+                          color: AppTheme.systemAccentNamed(a.name),
+                          label: a.label,
+                          selected: settings.accentColor == a,
+                          onTap: () => notifier.setAccentColor(a),
+                        ),
                     ],
                   ),
-                )
-              else
-                const SizedBox(height: 12),
+                ),
             ],
           ),
-          const SizedBox(height: 24),
-          _SectionHeader(title: 'Datos', icon: Icons.dataset_outlined),
-          _SettingsCard(
+        ),
+        SliverToBoxAdapter(
+          child: GroupedSection(
+            header: 'Copia de seguridad',
+            footer: 'Tus datos solo están en este dispositivo. Guarda una copia en Archivos o iCloud Drive de vez en cuando.',
             children: [
-              _ActionTile(
-                icon: Icons.download_rounded,
-                title: 'Exportar sesiones (CSV)',
-                subtitle: 'Descarga un archivo con todas tus series',
+              GroupedTile(
+                icon: Icons.ios_share_rounded,
+                iconColor: AppColors.blue,
+                title: 'Exportar copia',
+                subtitle: settings.lastBackupAt == null
+                    ? 'Nunca has hecho una copia'
+                    : 'Última: ${relativeDayLabel(settings.lastBackupAt!, DateTime.now()).toLowerCase()}',
+                onTap: () => _exportBackup(context, ref),
+              ),
+              GroupedTile(
+                icon: Icons.settings_backup_restore_rounded,
+                iconColor: AppColors.green,
+                title: 'Restaurar copia',
+                subtitle: 'Sustituye los datos actuales',
+                onTap: () => _restoreBackup(context, ref),
+              ),
+              GroupedTile(
+                icon: storage?.isAtRisk == true
+                    ? Icons.warning_amber_rounded
+                    : Icons.lock_rounded,
+                iconColor: storage?.isAtRisk == true ? AppColors.orange : AppColors.gray,
+                title: 'Almacenamiento',
+                value: storage == null
+                    ? '…'
+                    : storage.isVolatile
+                        ? 'Temporal'
+                        : storage.isPersisted == true
+                            ? 'Protegido'
+                            : storage.isPersisted == false
+                                ? 'Sin proteger'
+                                : 'Local',
+                onTap: () => _storageInfo(context, storage),
+              ),
+            ],
+          ),
+        ),
+        SliverToBoxAdapter(
+          child: GroupedSection(
+            header: 'Exportar',
+            children: [
+              GroupedTile(
+                icon: Icons.table_chart_rounded,
+                iconColor: AppColors.green,
+                title: 'Entrenamientos (CSV)',
+                subtitle: 'Todas las series, para Excel o Numbers',
                 onTap: () => _exportSessions(context, ref),
               ),
-              Divider(
-                color: scheme.outlineVariant.withValues(alpha: 0.4),
-                height: 1,
-                indent: 16,
-                endIndent: 16,
-              ),
-              _ActionTile(
-                icon: Icons.monitor_weight_outlined,
-                title: 'Exportar peso corporal (CSV)',
-                subtitle: 'Tu historial de peso completo',
+              GroupedTile(
+                icon: Icons.monitor_weight_rounded,
+                iconColor: AppColors.purple,
+                title: 'Peso corporal (CSV)',
                 onTap: () => _exportBodyweight(context, ref),
               ),
-              Divider(
-                color: scheme.outlineVariant.withValues(alpha: 0.4),
-                height: 1,
-                indent: 16,
-                endIndent: 16,
-              ),
-              _ActionTile(
-                icon: Icons.auto_awesome_rounded,
-                title: 'Generar datos de prueba',
-                subtitle: '90 días de sesiones + 3 rutinas + peso',
-                onTap: () => _confirmGenerate(context, ref),
-              ),
-              Divider(
-                color: scheme.outlineVariant.withValues(alpha: 0.4),
-                height: 1,
-                indent: 16,
-                endIndent: 16,
-              ),
-              _ActionTile(
-                icon: Icons.delete_sweep_outlined,
-                title: 'Borrar todos los datos',
-                subtitle: 'Sesiones, rutinas y peso corporal',
-                onTap: () => _confirmClear(context, ref),
-                destructive: true,
-              ),
             ],
           ),
-          const SizedBox(height: 24),
-          _SectionHeader(title: 'Acerca de', icon: Icons.info_outline_rounded),
-          _SettingsCard(
+        ),
+        SliverToBoxAdapter(
+          child: GroupedSection(
+            header: 'Datos de prueba',
             children: [
-              const Padding(
-                padding: EdgeInsets.fromLTRB(16, 12, 16, 14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Gym Tracker'),
-                    SizedBox(height: 2),
-                    Text(
-                      'Registro de entrenamientos offline-first',
-                      style: TextStyle(fontSize: 12),
-                    ),
-                  ],
+              GroupedTile(
+                icon: Icons.auto_awesome_rounded,
+                iconColor: AppColors.indigo,
+                title: 'Generar datos de prueba',
+                subtitle: '90 días de entrenamientos, rutinas y peso',
+                onTap: () => _generateDemo(context, ref),
+              ),
+              if (hasDemo)
+                GroupedTile(
+                  icon: Icons.layers_clear_rounded,
+                  iconColor: AppColors.gray,
+                  title: 'Quitar datos de prueba',
+                  subtitle: 'Conserva tus datos reales',
+                  onTap: () => _removeDemo(context, ref),
                 ),
+            ],
+          ),
+        ),
+        SliverToBoxAdapter(
+          child: GroupedSection(
+            children: [
+              GroupedTile(
+                icon: Icons.delete_rounded,
+                title: 'Borrar todos los datos',
+                destructive: true,
+                onTap: () => _clearAll(context, ref),
               ),
             ],
           ),
-        ],
-      ),
+        ),
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.only(top: 28),
+            child: Text(
+              'Gym Tracker · tus datos se guardan en este dispositivo',
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: AppColors.label3,
+                  ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 
-  Future<void> _exportSessions(BuildContext context, WidgetRef ref) async {
-    final messenger = ScaffoldMessenger.of(context);
-    messenger.showSnackBar(
-      const SnackBar(content: Text('Generando CSV…')),
-    );
-    try {
-      final n = await ref.read(csvExportServiceProvider).exportSessions();
-      messenger.hideCurrentSnackBar();
-      messenger.showSnackBar(
-        SnackBar(content: Text('$n series exportadas')),
-      );
-    } catch (e) {
-      messenger.hideCurrentSnackBar();
-      messenger.showSnackBar(
-        SnackBar(content: Text('No se pudo exportar: $e')),
-      );
-    }
-  }
-
-  Future<void> _exportBodyweight(BuildContext context, WidgetRef ref) async {
-    final messenger = ScaffoldMessenger.of(context);
-    messenger.showSnackBar(
-      const SnackBar(content: Text('Generando CSV…')),
-    );
-    try {
-      final n = await ref.read(csvExportServiceProvider).exportBodyweight();
-      messenger.hideCurrentSnackBar();
-      messenger.showSnackBar(
-        SnackBar(content: Text('$n registros exportados')),
-      );
-    } catch (e) {
-      messenger.hideCurrentSnackBar();
-      messenger.showSnackBar(
-        SnackBar(content: Text('No se pudo exportar: $e')),
-      );
-    }
-  }
-
-  Future<void> _confirmGenerate(BuildContext context, WidgetRef ref) async {
-    final confirmed = await showBlurredDialog<bool>(
+  void _showOverrides(BuildContext context) {
+    showGlassSheet<void>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Generar datos de prueba'),
-        content: const Text(
-          'Se añadirán 3 rutinas (Push / Pull / Piernas), unas 50 '
-          'sesiones de los últimos 90 días con progresión realista, y '
-          'unas 30 entradas de peso corporal. Los datos existentes se '
-          'conservan.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Generar'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !context.mounted) return;
-
-    final messenger = ScaffoldMessenger.of(context);
-    messenger.showSnackBar(
-      const SnackBar(content: Text('Generando datos…')),
-    );
-    final result =
-        await ref.read(demoDataServiceProvider).generate(days: 90);
-    if (!context.mounted) return;
-    messenger.hideCurrentSnackBar();
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(
-          '${result.sessions} sesiones, ${result.routines} rutinas, '
-          '${result.bodyweightEntries} pesos generados',
-        ),
-      ),
-    );
-  }
-
-  Future<void> _confirmClear(BuildContext context, WidgetRef ref) async {
-    final confirmed = await showBlurredDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Borrar todos los datos'),
-        content: const Text(
-          'Se eliminarán sesiones, rutinas y registros de peso. Los '
-          'ejercicios del catálogo se mantienen. Esta acción no se '
-          'puede deshacer.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton.tonal(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Borrar todo'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !context.mounted) return;
-    await ref.read(demoDataServiceProvider).clearAll();
-    if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Datos borrados')),
-    );
-  }
-
-  Future<void> _clearAllOverrides(WidgetRef ref) async {
-    final notifier = ref.read(settingsProvider.notifier);
-    final ids = ref
-        .read(settingsProvider)
-        .exerciseRestSeconds
-        .keys
-        .toList(growable: false);
-    for (final id in ids) {
-      await notifier.setExerciseRestSeconds(id, null);
-    }
-  }
-}
-
-class _SectionHeader extends StatelessWidget {
-  const _SectionHeader({required this.title, required this.icon});
-
-  final String title;
-  final IconData icon;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
-      child: Row(
-        children: [
-          Icon(icon, size: 16, color: scheme.onSurfaceVariant),
-          const SizedBox(width: 8),
-          Text(
-            title.toUpperCase(),
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                  letterSpacing: 1.2,
-                ),
-          ),
-        ],
-      ),
+      builder: (_) => const _OverridesSheet(),
     );
   }
 }
 
-class _SettingsCard extends StatelessWidget {
-  const _SettingsCard({required this.children});
-
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Container(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
-        color: scheme.surfaceContainerHigh,
-        border: Border.all(
-          color: scheme.outlineVariant.withValues(alpha: 0.3),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: children,
-      ),
-    );
-  }
-}
-
-class _RestSlider extends StatelessWidget {
-  const _RestSlider({required this.seconds, required this.onChanged});
+class _RestRow extends StatelessWidget {
+  const _RestRow({required this.seconds, required this.onChanged});
 
   final int seconds;
-  final Future<void> Function(int value) onChanged;
-
-  String _format(int s) {
-    final mm = s ~/ 60;
-    final ss = s % 60;
-    if (mm == 0) return '${ss}s';
-    if (ss == 0) return '${mm}min';
-    return '${mm}min ${ss}s';
-  }
+  final ValueChanged<int> onChanged;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 4),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Expanded(
-                child: Text(
-                  'Descanso por defecto',
-                  style: Theme.of(context).textTheme.bodyMedium,
+              Container(
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(
+                  color: AppColors.orange,
+                  borderRadius: BorderRadius.circular(8),
                 ),
+                child: const Icon(Icons.timer_rounded, size: 18, color: Colors.white),
               ),
-              Text(
-                _format(seconds),
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                      color: scheme.primary,
-                      letterSpacing: -0.2,
-                    ),
-              ),
+              const SizedBox(width: 14),
+              Expanded(child: Text('Descanso por defecto', style: text.bodyLarge)),
+              Text(restLabel(seconds),
+                  style: text.bodyLarge?.tabular.copyWith(color: AppColors.label2)),
             ],
           ),
           Slider(
-            value: seconds.toDouble(),
+            value: seconds.toDouble().clamp(30, 300),
             min: 30,
             max: 300,
             divisions: (300 - 30) ~/ 15,
-            onChanged: (value) {
-              onChanged(value.round());
-            },
-          ),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                '30s',
-                style: Theme.of(context).textTheme.labelSmall,
-              ),
-              Text(
-                '5 min',
-                style: Theme.of(context).textTheme.labelSmall,
-              ),
-            ],
+            label: restLabel(seconds),
+            onChanged: (v) => onChanged(v.round()),
           ),
         ],
       ),
@@ -550,228 +508,257 @@ class _RestSlider extends StatelessWidget {
   }
 }
 
-class _ExerciseRestRow extends ConsumerWidget {
-  const _ExerciseRestRow({
-    required this.exerciseId,
-    required this.seconds,
-  });
-
-  final String exerciseId;
-  final int seconds;
-
-  String _format(int s) {
-    final mm = s ~/ 60;
-    final ss = s % 60;
-    if (mm == 0) return '${ss}s';
-    if (ss == 0) return '${mm}min';
-    return '${mm}min ${ss}s';
-  }
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              exerciseId,
-              style: Theme.of(context).textTheme.bodySmall,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          Text(
-            _format(seconds),
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-          ),
-          IconButton(
-            tooltip: 'Quitar',
-            icon: const Icon(Icons.close_rounded, size: 18),
-            onPressed: () async {
-              await ref
-                  .read(settingsProvider.notifier)
-                  .setExerciseRestSeconds(exerciseId, null);
-            },
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ActionTile extends StatelessWidget {
-  const _ActionTile({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.onTap,
-    this.destructive = false,
-  });
-
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final VoidCallback onTap;
-  final bool destructive;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final color = destructive ? scheme.error : scheme.primary;
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-          child: Row(
-            children: [
-              Container(
-                width: 36,
-                height: 36,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(10),
-                  color: color.withValues(alpha: 0.15),
-                ),
-                child: Icon(icon, color: color, size: 18),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                            fontWeight: FontWeight.w600,
-                            color: destructive ? scheme.error : null,
-                          ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      subtitle,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ],
-                ),
-              ),
-              Icon(
-                Icons.chevron_right_rounded,
-                color: scheme.onSurfaceVariant.withValues(alpha: 0.5),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _AccentSwatch extends StatelessWidget {
-  const _AccentSwatch({
-    required this.accent,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final AccentColor accent;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        width: 40,
-        height: 40,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: accent.seed,
-          border: Border.all(
-            color: selected ? scheme.onSurface : Colors.transparent,
-            width: 2.5,
-          ),
-          boxShadow: selected
-              ? [
-                  BoxShadow(
-                    color: accent.seed.withValues(alpha: 0.5),
-                    blurRadius: 12,
-                    spreadRadius: 1,
-                  ),
-                ]
-              : null,
-        ),
-        child: selected
-            ? const Icon(Icons.check_rounded, color: Colors.white, size: 20)
-            : null,
-      ),
-    );
-  }
-}
-
-class _AppearanceOption extends StatelessWidget {
-  const _AppearanceOption({
+class _ThemeOption extends StatelessWidget {
+  const _ThemeOption({
     required this.label,
+    required this.accent,
+    required this.onAccent,
     required this.selected,
-    required this.gradient,
     required this.onTap,
   });
 
   final String label;
+  final Color accent;
+  final Color onAccent;
   final bool selected;
-  final Gradient gradient;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return GestureDetector(
+    final text = Theme.of(context).textTheme;
+    return GlassPress(
       onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.all(10),
+      pressedScale: 1.03,
+      semanticLabel: label,
+      child: Column(
+        children: [
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            height: 92,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppColors.background,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: selected ? accent : AppColors.separator,
+                width: selected ? 2 : 1,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 44,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    color: AppColors.label2,
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Container(
+                  width: 70,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    color: AppColors.label4,
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                ),
+                const Spacer(),
+                Container(
+                  height: 22,
+                  decoration: BoxDecoration(
+                    color: accent,
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  alignment: Alignment.center,
+                  child: Container(
+                    width: 30,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: onAccent.withValues(alpha: 0.8),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                selected ? Icons.check_circle_rounded : Icons.circle_outlined,
+                size: 18,
+                color: selected ? accent : AppColors.label3,
+              ),
+              const SizedBox(width: 6),
+              Text(label, style: text.bodyMedium),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Swatch extends StatelessWidget {
+  const _Swatch({
+    required this.color,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final Color color;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GlassPress(
+      onTap: onTap,
+      pressedScale: 1.12,
+      semanticLabel: label,
+      child: Container(
+        width: 38,
+        height: 38,
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(14),
-          color: scheme.surfaceContainerHighest,
+          shape: BoxShape.circle,
           border: Border.all(
-            color: selected ? scheme.primary : Colors.transparent,
+            color: selected ? color : Colors.transparent,
             width: 2,
           ),
         ),
+        padding: const EdgeInsets.all(3),
+        child: Container(
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          child: selected
+              ? const Icon(Icons.check_rounded, size: 18, color: Colors.white)
+              : null,
+        ),
+      ),
+    );
+  }
+}
+
+class _OverridesSheet extends ConsumerWidget {
+  const _OverridesSheet();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final overrides = ref.watch(settingsProvider).exerciseRestSeconds;
+    final exercises = ref.watch(exercisesProvider).valueOrNull ?? const <ExerciseRow>[];
+    final names = {for (final e in exercises) e.id: e.name};
+    final text = Theme.of(context).textTheme;
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
         child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Descansos por ejercicio', style: text.titleMedium),
+            const SizedBox(height: 4),
+            Text('Se usan en lugar del descanso por defecto.', style: text.bodySmall),
+            const SizedBox(height: 12),
+            for (final e in overrides.entries)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(names[e.key] ?? 'Ejercicio', style: text.bodyLarge),
+                    ),
+                    Text(restLabel(e.value),
+                        style: text.bodyLarge?.tabular.copyWith(color: AppColors.label2)),
+                    const SizedBox(width: 8),
+                    GlassIconButton(
+                      icon: Icons.close_rounded,
+                      label: 'Quitar',
+                      size: 32,
+                      iconSize: 16,
+                      onPressed: () => ref
+                          .read(settingsProvider.notifier)
+                          .setExerciseRestSeconds(e.key, null),
+                    ),
+                  ],
+                ),
+              ),
+            if (overrides.isEmpty)
+              Text('No hay descansos personalizados.', style: text.bodySmall),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _BackupReadySheet extends StatefulWidget {
+  const _BackupReadySheet({
+    required this.fileName,
+    required this.sizeKb,
+    required this.onSave,
+  });
+
+  final String fileName;
+  final int sizeKb;
+  final Future<void> Function() onSave;
+
+  @override
+  State<_BackupReadySheet> createState() => _BackupReadySheetState();
+}
+
+class _BackupReadySheetState extends State<_BackupReadySheet> {
+  bool _busy = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(24, 20, 24, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Container(
-              height: 44,
+              width: 56,
+              height: 56,
+              alignment: Alignment.center,
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(10),
-                gradient: gradient,
+                color: AppColors.blue.withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(16),
               ),
+              child: const Icon(Icons.inventory_2_rounded, size: 28, color: AppColors.blue),
             ),
-            const SizedBox(height: 8),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (selected)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 4),
-                    child: Icon(Icons.check_circle_rounded,
-                        size: 15, color: scheme.primary),
-                  ),
-                Text(
-                  label,
-                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                        fontWeight:
-                            selected ? FontWeight.w700 : FontWeight.w500,
-                        color: selected ? scheme.primary : null,
-                      ),
-                ),
-              ],
+            const SizedBox(height: 16),
+            Text('Copia preparada', style: text.titleLarge),
+            const SizedBox(height: 4),
+            Text('${widget.fileName} · ${widget.sizeKb} KB', style: text.labelMedium),
+            const SizedBox(height: 10),
+            Text(
+              'Guárdala en Archivos o en iCloud Drive. Para recuperarla: Ajustes › Restaurar copia.',
+              style: text.bodyMedium?.copyWith(color: AppColors.label2),
+            ),
+            const SizedBox(height: 22),
+            FilledButton.icon(
+              onPressed: _busy
+                  ? null
+                  : () async {
+                      setState(() => _busy = true);
+                      try {
+                        await widget.onSave();
+                      } finally {
+                        if (mounted) setState(() => _busy = false);
+                      }
+                    },
+              icon: const Icon(Icons.ios_share_rounded, size: 20),
+              label: const Text('Guardar o compartir'),
             ),
           ],
         ),

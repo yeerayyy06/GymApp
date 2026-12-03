@@ -52,3 +52,6 @@ app.*.map.json
 /web/drift_worker.js.deps
 /web/drift_worker.js.map
 /web/sqlite3.wasm
+
+# Copias de trabajo de agentes (no forman parte del proyecto)
+.claude/worktrees/

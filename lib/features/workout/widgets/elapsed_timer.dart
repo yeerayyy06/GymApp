@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+/// Cronómetro que se actualiza cada segundo ("12:34" o "1:02:03").
 class ElapsedTimer extends StatefulWidget {
   const ElapsedTimer({
     super.key,
@@ -12,12 +13,20 @@ class ElapsedTimer extends StatefulWidget {
   final DateTime startedAt;
   final TextStyle? style;
 
+  static String format(Duration d) {
+    final h = d.inHours;
+    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+    if (h > 0) return '$h:$m:$s';
+    return '$m:$s';
+  }
+
   @override
   State<ElapsedTimer> createState() => _ElapsedTimerState();
 }
 
 class _ElapsedTimerState extends State<ElapsedTimer> {
-  late Timer _timer;
+  late final Timer _timer;
 
   @override
   void initState() {
@@ -33,18 +42,10 @@ class _ElapsedTimerState extends State<ElapsedTimer> {
     super.dispose();
   }
 
-  String _format(Duration d) {
-    final h = d.inHours;
-    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
-    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
-    if (h > 0) return '${h}h ${m}min ${s}s';
-    return '${m}:$s';
-  }
-
   @override
   Widget build(BuildContext context) {
     final elapsed = DateTime.now().difference(widget.startedAt);
     final safe = elapsed.isNegative ? Duration.zero : elapsed;
-    return Text(_format(safe), style: widget.style);
+    return Text(ElapsedTimer.format(safe), style: widget.style);
   }
 }

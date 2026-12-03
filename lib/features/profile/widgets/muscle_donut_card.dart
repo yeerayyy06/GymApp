@@ -2,261 +2,128 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/app_theme.dart';
 import '../../../core/domain/muscle_color.dart';
-import '../../../core/domain/muscle_group.dart';
-import '../../../core/utils/formatters.dart';
-import '../../../shared/widgets/glass_card.dart';
+import '../../../shared/widgets/app_card.dart';
 import '../../history/providers/history_providers.dart';
 
-class MuscleDonutCard extends ConsumerStatefulWidget {
+/// Reparto del volumen entre empuje, tirón, piernas y core: deja ver de
+/// un vistazo si el entrenamiento está compensado.
+class MuscleDonutCard extends ConsumerWidget {
   const MuscleDonutCard({super.key});
 
   @override
-  ConsumerState<MuscleDonutCard> createState() => _MuscleDonutCardState();
-}
-
-class _MuscleDonutCardState extends ConsumerState<MuscleDonutCard> {
-  int? _touchedIndex;
-
-  @override
-  Widget build(BuildContext context) {
-    final asyncMap = ref.watch(volumeByMuscleProvider);
+  Widget build(BuildContext context, WidgetRef ref) {
+    final volumes = ref.watch(volumeByMuscleProvider).valueOrNull ?? const {};
     final days = ref.watch(muscleVolumeWindowProvider);
-    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
 
-    return GlassCard(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
-      tint: scheme.tertiary,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.donut_large_rounded,
-                  size: 18, color: scheme.primary),
-              const SizedBox(width: 8),
-              Text(
-                'Distribución de volumen',
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0.3,
-                    ),
-              ),
-              const Spacer(),
-              Text(
-                '${days}d',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          asyncMap.when(
-            loading: () => const SizedBox(
-              height: 200,
-              child: Center(child: CircularProgressIndicator()),
+    final byRegion = <MuscleRegion, double>{};
+    for (final e in volumes.entries) {
+      final r = e.key.region;
+      if (r == MuscleRegion.other) continue;
+      byRegion[r] = (byRegion[r] ?? 0) + e.value;
+    }
+    final total = byRegion.values.fold(0.0, (a, b) => a + b);
+    final ordered = MuscleRegion.values
+        .where((r) => r != MuscleRegion.other)
+        .toList(growable: false);
+    int pct(MuscleRegion r) =>
+        total == 0 ? 0 : ((byRegion[r] ?? 0) / total * 100).round();
+
+    String? insight;
+    if (total > 0) {
+      final low = ordered.where((r) => r != MuscleRegion.core && pct(r) < 18);
+      if (low.isNotEmpty) {
+        insight = '${low.first.label} recibe poco volumen comparado con el resto.';
+      } else {
+        insight = 'Reparto compensado entre empuje, tirón y piernas.';
+      }
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(AppSpace.page, 10, AppSpace.page, 0),
+      child: AppCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            CardHeader(
+              icon: Icons.donut_large_rounded,
+              title: 'Equilibrio',
+              color: Theme.of(context).colorScheme.primary,
+              trailing: 'Últimos $days días',
             ),
-            error: (e, _) => Text('Error: $e'),
-            data: (volumes) {
-              if (volumes.isEmpty) {
-                return SizedBox(
-                  height: 120,
-                  child: Center(
-                    child: Text(
-                      'Sin datos',
-                      style: TextStyle(color: scheme.onSurfaceVariant),
+            const SizedBox(height: 14),
+            if (total == 0)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 24),
+                child: Center(
+                  child: Text('Sin entrenamientos en este periodo',
+                      style: text.bodySmall),
+                ),
+              )
+            else
+              Row(
+                children: [
+                  SizedBox.square(
+                    dimension: 132,
+                    child: PieChart(
+                      PieChartData(
+                        startDegreeOffset: -90,
+                        sectionsSpace: 3,
+                        centerSpaceRadius: 44,
+                        sections: [
+                          for (final r in ordered)
+                            if ((byRegion[r] ?? 0) > 0)
+                              PieChartSectionData(
+                                value: byRegion[r],
+                                color: r.color,
+                                radius: 18,
+                                showTitle: false,
+                              ),
+                        ],
+                      ),
                     ),
                   ),
-                );
-              }
-              return _DonutBody(
-                volumes: volumes,
-                touchedIndex: _touchedIndex,
-                onSectionTouched: (i) =>
-                    setState(() => _touchedIndex = i),
-              );
-            },
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _DonutBody extends StatelessWidget {
-  const _DonutBody({
-    required this.volumes,
-    required this.touchedIndex,
-    required this.onSectionTouched,
-  });
-
-  final Map<MuscleGroup, double> volumes;
-  final int? touchedIndex;
-  final ValueChanged<int?> onSectionTouched;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final entries = volumes.entries.toList()
-      ..sort((a, b) => b.value.compareTo(a.value));
-    final total = entries.fold<double>(0, (a, e) => a + e.value);
-
-    // Si hay más de 7 músculos agrupamos los más pequeños en "Otros"
-    final shown = entries.length > 7 ? entries.take(6).toList() : entries;
-    final othersValue = entries.length > 7
-        ? entries.skip(6).fold<double>(0, (a, e) => a + e.value)
-        : 0.0;
-
-    final sections = <PieChartSectionData>[];
-    for (var i = 0; i < shown.length; i++) {
-      final entry = shown[i];
-      final isTouched = touchedIndex == i;
-      sections.add(PieChartSectionData(
-        color: entry.key.brandColor,
-        value: entry.value,
-        title: '',
-        radius: isTouched ? 38 : 32,
-      ));
-    }
-    if (othersValue > 0) {
-      final isTouched = touchedIndex == shown.length;
-      sections.add(PieChartSectionData(
-        color: scheme.onSurfaceVariant,
-        value: othersValue,
-        title: '',
-        radius: isTouched ? 38 : 32,
-      ));
-    }
-
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        SizedBox(
-          width: 150,
-          height: 150,
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              PieChart(
-                PieChartData(
-                  sections: sections,
-                  centerSpaceRadius: 42,
-                  sectionsSpace: 2,
-                  startDegreeOffset: -90,
-                  pieTouchData: PieTouchData(
-                    touchCallback: (event, response) {
-                      if (!event.isInterestedForInteractions ||
-                          response == null ||
-                          response.touchedSection == null) {
-                        onSectionTouched(null);
-                        return;
-                      }
-                      onSectionTouched(
-                        response.touchedSection!.touchedSectionIndex,
-                      );
-                    },
-                  ),
-                ),
-              ),
-              Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    formatVolume(total),
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.5,
-                        ),
-                  ),
-                  Text(
-                    'Total',
-                    style: Theme.of(context).textTheme.labelSmall,
+                  const SizedBox(width: 20),
+                  Expanded(
+                    child: Column(
+                      children: [
+                        for (final r in ordered)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 5),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 10,
+                                  height: 10,
+                                  decoration: BoxDecoration(
+                                    color: r.color,
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(r.label, style: text.bodyMedium),
+                                ),
+                                Text(
+                                  '${pct(r)} %',
+                                  style: text.titleSmall?.tabular,
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
                 ],
               ),
+            if (insight != null) ...[
+              const SizedBox(height: 12),
+              Text(insight, style: text.bodySmall),
             ],
-          ),
+          ],
         ),
-        const SizedBox(width: 14),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              for (var i = 0; i < shown.length; i++)
-                _LegendRow(
-                  label: shown[i].key.displayName,
-                  color: shown[i].key.brandColor,
-                  percent: total == 0 ? 0 : shown[i].value / total,
-                  highlighted: touchedIndex == i,
-                ),
-              if (othersValue > 0)
-                _LegendRow(
-                  label: 'Otros',
-                  color: scheme.onSurfaceVariant,
-                  percent: total == 0 ? 0 : othersValue / total,
-                  highlighted: touchedIndex == shown.length,
-                ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _LegendRow extends StatelessWidget {
-  const _LegendRow({
-    required this.label,
-    required this.color,
-    required this.percent,
-    required this.highlighted,
-  });
-
-  final String label;
-  final Color color;
-  final double percent;
-  final bool highlighted;
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 180),
-      margin: const EdgeInsets.symmetric(vertical: 2.5),
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(6),
-        color: highlighted
-            ? color.withValues(alpha: 0.18)
-            : Colors.transparent,
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 10,
-            height: 10,
-            decoration: BoxDecoration(
-              color: color,
-              borderRadius: BorderRadius.circular(3),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                    fontWeight: highlighted ? FontWeight.w700 : FontWeight.w500,
-                  ),
-            ),
-          ),
-          Text(
-            '${(percent * 100).toStringAsFixed(0)}%',
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: color,
-                  fontWeight: FontWeight.w700,
-                ),
-          ),
-        ],
       ),
     );
   }

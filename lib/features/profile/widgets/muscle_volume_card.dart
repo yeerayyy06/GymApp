@@ -3,10 +3,11 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/domain/muscle_color.dart';
+import '../../../core/app_theme.dart';
 import '../../../core/domain/muscle_group.dart';
 import '../../../core/utils/formatters.dart';
-import '../../../shared/widgets/glass_card.dart';
+import '../../../shared/widgets/app_card.dart';
+import '../../../shared/widgets/segmented_control.dart';
 import '../../history/providers/history_providers.dart';
 
 /// Tarjeta de volumen por grupo muscular con silueta anatómica (vista
@@ -19,68 +20,36 @@ class MuscleVolumeCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final asyncMap = ref.watch(volumeByMuscleProvider);
     final days = ref.watch(muscleVolumeWindowProvider);
-    final scheme = Theme.of(context).colorScheme;
+    final accent = Theme.of(context).colorScheme.primary;
 
-    return GlassCard(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-      child: Column(
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(AppSpace.page, 10, AppSpace.page, 0),
+      child: AppCard(
+        child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Icon(Icons.accessibility_new_rounded,
-                    size: 18, color: scheme.primary),
-                const SizedBox(width: 8),
-                Text(
-                  'Volumen por músculo',
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.3,
-                      ),
-                ),
-                const Spacer(),
-                _WindowToggle(currentDays: days),
-              ],
+            CardHeader(
+              icon: Icons.accessibility_new_rounded,
+              title: 'Músculos trabajados',
+              color: accent,
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 12),
+            SegmentedControl<int>(
+              segments: const {7: '7 días', 30: '30 días', 90: '90 días'},
+              selected: days,
+              onChanged: (d) =>
+                  ref.read(muscleVolumeWindowProvider.notifier).state = d,
+            ),
+            const SizedBox(height: 16),
             asyncMap.when(
-              loading: () => const SizedBox(
-                height: 220,
-                child: Center(child: CircularProgressIndicator()),
-              ),
+              loading: () => const SizedBox(height: 280),
               error: (e, _) => Text('Error: $e'),
-              data: (volumes) {
-                if (volumes.isEmpty) {
-                  return _EmptyState(days: days);
-                }
-                return _Body(volumes: volumes);
-              },
+              data: (volumes) => volumes.isEmpty
+                  ? _EmptyState(days: days)
+                  : _Body(volumes: volumes),
             ),
           ],
         ),
-    );
-  }
-}
-
-class _WindowToggle extends ConsumerWidget {
-  const _WindowToggle({required this.currentDays});
-  final int currentDays;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    return SegmentedButton<int>(
-      segments: const [
-        ButtonSegment(value: 7, label: Text('7d')),
-        ButtonSegment(value: 30, label: Text('30d')),
-        ButtonSegment(value: 90, label: Text('90d')),
-      ],
-      selected: {currentDays},
-      onSelectionChanged: (s) =>
-          ref.read(muscleVolumeWindowProvider.notifier).state = s.first,
-      showSelectedIcon: false,
-      style: const ButtonStyle(
-        visualDensity: VisualDensity.compact,
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       ),
     );
   }
@@ -132,10 +101,10 @@ class _Body extends StatelessWidget {
                       painter: _BodyPainter(
                         volumes: volumes,
                         maxVolume: maxVolume,
-                        bodyColor: scheme.surfaceContainerHighest,
-                        bodyShadow: scheme.surfaceContainerLow,
+                        bodyColor: AppColors.surface3,
+                        bodyShadow: AppColors.surface2,
                         accent: scheme.primary,
-                        secondary: scheme.tertiary,
+                        secondary: scheme.primary,
                         labelColor: scheme.onSurfaceVariant
                             .withValues(alpha: 0.55),
                         progress: progress,
@@ -153,47 +122,29 @@ class _Body extends StatelessWidget {
             ],
           ),
         ),
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 12,
-          runSpacing: 6,
+        const SizedBox(height: 12),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
           children: [
-            _LegendDot(
-                color: scheme.surfaceContainerHighest, label: 'Bajo'),
-            _LegendDot(
-                color: scheme.primary.withValues(alpha: 0.55),
-                label: 'Medio'),
-            _LegendDot(color: scheme.primary, label: 'Alto'),
-            _LegendDot(color: scheme.tertiary, label: 'Muy alto'),
+            Text('Menos', style: Theme.of(context).textTheme.labelSmall),
+            const SizedBox(width: 6),
+            for (final a in const [0.0, 0.45, 0.75, 1.0])
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                child: Container(
+                  width: 12,
+                  height: 12,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(3),
+                    color: a == 0
+                        ? AppColors.surface2
+                        : scheme.primary.withValues(alpha: a),
+                  ),
+                ),
+              ),
+            const SizedBox(width: 6),
+            Text('Más', style: Theme.of(context).textTheme.labelSmall),
           ],
-        ),
-      ],
-    );
-  }
-}
-
-class _LegendDot extends StatelessWidget {
-  const _LegendDot({required this.color, required this.label});
-  final Color color;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 10,
-          height: 10,
-          decoration: BoxDecoration(
-            color: color,
-            borderRadius: BorderRadius.circular(3),
-          ),
-        ),
-        const SizedBox(width: 5),
-        Text(
-          label,
-          style: Theme.of(context).textTheme.labelSmall,
         ),
       ],
     );
@@ -245,7 +196,7 @@ class _MuscleRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = muscle.brandColor;
+    final color = scheme.primary;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -264,10 +215,7 @@ class _MuscleRow extends StatelessWidget {
             ),
             Text(
               formatVolume(volume),
-              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: color,
-                    fontWeight: FontWeight.w700,
-                  ),
+              style: Theme.of(context).textTheme.labelSmall?.tabular,
             ),
           ],
         ),
@@ -277,8 +225,8 @@ class _MuscleRow extends StatelessWidget {
           child: LinearProgressIndicator(
             value: ratio.clamp(0.0, 1.0),
             minHeight: 4,
-            backgroundColor: scheme.surfaceContainerHighest,
-            valueColor: AlwaysStoppedAnimation(color),
+            backgroundColor: AppColors.fill4,
+            valueColor: AlwaysStoppedAnimation(color.withValues(alpha: 0.85)),
           ),
         ),
       ],
@@ -314,10 +262,10 @@ class _BodyPainter extends CustomPainter {
     if (v == 0 || maxVolume == 0) return bodyShadow;
     final ratio = v / maxVolume;
     final target = ratio > 0.85
-        ? secondary
+        ? accent
         : ratio > 0.5
-            ? accent
-            : accent.withValues(alpha: 0.55);
+            ? accent.withValues(alpha: 0.75)
+            : accent.withValues(alpha: 0.45);
     // Los músculos se "encienden" desde el color base hasta su color
     // objetivo según el progreso de la animación. Los de más volumen
     // arrancan antes (umbral menor) para un efecto escalonado.

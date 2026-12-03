@@ -1,11 +1,11 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/app_theme.dart';
 import '../../core/providers/settings_providers.dart';
 import '../../core/services/settings_service.dart';
+import '../../shared/widgets/app_logo.dart';
 
 class OnboardingScreen extends ConsumerStatefulWidget {
   const OnboardingScreen({super.key});
@@ -118,48 +118,91 @@ class _WelcomePage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(28, 40, 28, 24),
+      children: [
+        const Center(child: AppMark(size: 92)),
+        const SizedBox(height: 28),
+        Text(
+          'Gym Tracker',
+          textAlign: TextAlign.center,
+          style: text.headlineLarge,
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'Registra cada serie y mira cómo progresas.',
+          textAlign: TextAlign.center,
+          style: text.bodyLarge?.copyWith(color: AppColors.label2),
+        ),
+        const SizedBox(height: 36),
+        const _Feature(
+          icon: Icons.table_rows_rounded,
+          color: AppColors.blue,
+          title: 'Tabla de series',
+          body: 'Peso y repeticiones con lo que hiciste la última vez al lado.',
+        ),
+        const _Feature(
+          icon: Icons.emoji_events_rounded,
+          color: AppColors.record,
+          title: 'Récords automáticos',
+          body: 'Detecta tus mejores marcas de peso y 1RM en cuanto las haces.',
+        ),
+        const _Feature(
+          icon: Icons.favorite_rounded,
+          color: AppColors.pink,
+          title: 'Salud de un vistazo',
+          body: 'Sueño, agua y entrenamiento en anillos diarios.',
+        ),
+        const SizedBox(height: 12),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(Icons.lock_rounded, size: 14, color: AppColors.label3),
+            const SizedBox(width: 6),
+            Text(
+              'Tus datos se quedan en este dispositivo',
+              style: text.labelMedium?.copyWith(color: AppColors.label3),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _Feature extends StatelessWidget {
+  const _Feature({
+    required this.icon,
+    required this.color,
+    required this.title,
+    required this.body,
+  });
+
+  final IconData icon;
+  final Color color;
+  final String title;
+  final String body;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(32, 24, 32, 24),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
+      padding: const EdgeInsets.only(bottom: 22),
+      child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(
-            width: 200,
-            height: 200,
-            child: CustomPaint(
-              painter: _ConcentricPainter(
-                primary: scheme.primary,
-                tertiary: scheme.tertiary,
-              ),
-              child: const Center(
-                child: Icon(
-                  Icons.fitness_center_rounded,
-                  size: 56,
-                  color: Colors.white,
-                ),
-              ),
+          SizedBox(width: 44, child: Icon(icon, size: 30, color: color)),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: text.titleMedium),
+                const SizedBox(height: 2),
+                Text(body, style: text.bodyMedium?.copyWith(color: AppColors.label2)),
+              ],
             ),
-          ),
-          const SizedBox(height: 32),
-          Text(
-            'Bienvenido a\nGym Tracker',
-            style: Theme.of(context).textTheme.displaySmall?.copyWith(
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -1,
-                  height: 1.1,
-                ),
-          ),
-          const SizedBox(height: 16),
-          Text(
-            'Registra entrenamientos, sigue tu progreso y bate tus '
-            'récords personales. Todos los datos se guardan en tu '
-            'dispositivo.',
-            style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                  height: 1.5,
-                ),
           ),
         ],
       ),
@@ -343,57 +386,4 @@ class _SelectableTile extends StatelessWidget {
       ),
     );
   }
-}
-
-class _ConcentricPainter extends CustomPainter {
-  _ConcentricPainter({required this.primary, required this.tertiary});
-
-  final Color primary;
-  final Color tertiary;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final center = Offset(size.width / 2, size.height / 2);
-    final maxR = size.shortestSide / 2;
-
-    // Anillos concéntricos
-    for (var i = 4; i >= 1; i--) {
-      final r = maxR * (i / 4);
-      final paint = Paint()
-        ..style = PaintingStyle.fill
-        ..shader = RadialGradient(
-          colors: [
-            primary.withValues(alpha: 0.06 * i),
-            primary.withValues(alpha: 0.02),
-          ],
-        ).createShader(Rect.fromCircle(center: center, radius: r));
-      canvas.drawCircle(center, r, paint);
-    }
-
-    // Disco interior con gradiente
-    final innerR = maxR * 0.36;
-    final innerPaint = Paint()
-      ..shader = LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [primary, tertiary],
-      ).createShader(Rect.fromCircle(center: center, radius: innerR));
-    canvas.drawCircle(center, innerR, innerPaint);
-
-    // Puntitos orbitales decorativos
-    final dotPaint = Paint()..color = tertiary.withValues(alpha: 0.55);
-    for (var i = 0; i < 6; i++) {
-      final angle = i * (math.pi * 2 / 6);
-      final r = maxR * 0.72;
-      final p = Offset(
-        center.dx + math.cos(angle) * r,
-        center.dy + math.sin(angle) * r,
-      );
-      canvas.drawCircle(p, 3, dotPaint);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _ConcentricPainter old) =>
-      old.primary != primary || old.tertiary != tertiary;
 }

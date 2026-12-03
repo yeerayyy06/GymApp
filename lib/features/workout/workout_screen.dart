@@ -1,30 +1,24 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_staggered_animations/flutter_staggered_animations.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../core/database/app_database.dart';
+import '../../core/app_theme.dart';
 import '../../core/providers/clock_provider.dart';
 import '../../core/providers/settings_providers.dart';
-import '../../core/services/settings_service.dart';
-import '../../core/utils/formatters.dart';
-import '../../shared/widgets/app_gradients.dart';
-import '../../shared/widgets/app_logo.dart';
-import '../../shared/widgets/bento_tile.dart';
-import '../../shared/widgets/blurred_dialog.dart';
-import '../../shared/widgets/muscle_pill.dart';
+import '../../core/utils/weight_format.dart';
+import '../../shared/date_labels.dart';
+import '../../shared/widgets/app_card.dart';
+import '../../shared/widgets/large_title_page.dart';
+import '../../shared/widgets/liquid_glass.dart';
 import '../../shared/widgets/skeleton.dart';
+import '../../shared/widgets/week_strip.dart';
+import '../history/data/history_models.dart';
 import '../history/providers/history_providers.dart';
 import '../routines/data/routine_models.dart';
 import '../routines/providers/routine_providers.dart';
+import 'active_session_view.dart';
 import 'providers/rest_timer_provider.dart';
-import 'widgets/near_pr_card.dart';
-import 'widgets/save_as_routine_dialog.dart';
 import 'providers/workout_providers.dart';
-import 'widgets/elapsed_timer.dart';
-import 'widgets/exercise_picker_sheet.dart';
-import 'widgets/logged_exercise_card.dart';
-import 'widgets/rest_timer_banner.dart';
 
 class WorkoutScreen extends ConsumerWidget {
   const WorkoutScreen({super.key});
@@ -32,65 +26,54 @@ class WorkoutScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final bootstrap = ref.watch(bootstrapProvider);
-    return Scaffold(
-      appBar: AppBar(
-        title: const AppBarTitle(label: 'Entrenar'),
-        actions: const [_SessionMenu(), _EndSessionAction()],
-      ),
-      body: bootstrap.when(
-        loading: () => const Padding(
-          padding: EdgeInsets.fromLTRB(12, 12, 12, 0),
-          child: Column(
-            children: [
-              SkeletonCard(height: 80),
-              SizedBox(height: 14),
-              SkeletonCard(height: 130),
-              SizedBox(height: 14),
-              SkeletonCard(height: 64),
-              SizedBox(height: 10),
-              SkeletonCard(height: 64),
-            ],
+    return bootstrap.when(
+      loading: () => const _WorkoutSkeleton(),
+      error: (error, _) => LargeTitlePage(
+        title: 'Entrenar',
+        slivers: [
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.all(AppSpace.page),
+              child: Text('No se pudo abrir la base de datos.\n$error'),
+            ),
           ),
-        ),
-        error: (error, _) => Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text('No se pudo inicializar la base de datos: $error'),
-          ),
-        ),
-        data: (_) => const _WorkoutBody(),
+        ],
       ),
+      data: (_) {
+        final session = ref.watch(activeSessionProvider);
+        return session.when(
+          loading: () => const _WorkoutSkeleton(),
+          error: (error, _) => const _WorkoutSkeleton(),
+          data: (s) => s == null
+              ? const _WorkoutHome()
+              : ActiveSessionView(session: s),
+        );
+      },
     );
   }
 }
 
-class _SessionMenu extends ConsumerWidget {
-  const _SessionMenu();
+class _WorkoutSkeleton extends StatelessWidget {
+  const _WorkoutSkeleton();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final session = ref.watch(activeSessionProvider).valueOrNull;
-    if (session == null) return const SizedBox.shrink();
-    return PopupMenuButton<String>(
-      tooltip: 'Más opciones',
-      icon: const Icon(Icons.more_horiz_rounded),
-      onSelected: (value) async {
-        if (value == 'save_routine') {
-          await SaveAsRoutineDialog.show(
-            context,
-            ref: ref,
-            sessionId: session.id,
-          );
-        }
-      },
-      itemBuilder: (_) => const [
-        PopupMenuItem(
-          value: 'save_routine',
-          child: ListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.bookmark_add_outlined),
-            title: Text('Guardar como rutina'),
+  Widget build(BuildContext context) {
+    return const LargeTitlePage(
+      title: 'Entrenar',
+      slivers: [
+        SliverPadding(
+          padding: EdgeInsets.symmetric(horizontal: AppSpace.page),
+          sliver: SliverToBoxAdapter(
+            child: Column(
+              children: [
+                SizedBox(height: 8),
+                SkeletonCard(height: 150),
+                SizedBox(height: 16),
+                SkeletonCard(height: 50),
+                SizedBox(height: 28),
+                SkeletonCard(height: 130),
+              ],
+            ),
           ),
         ),
       ],
@@ -98,327 +81,178 @@ class _SessionMenu extends ConsumerWidget {
   }
 }
 
-class _EndSessionAction extends ConsumerWidget {
-  const _EndSessionAction();
+class _WorkoutHome extends ConsumerWidget {
+  const _WorkoutHome();
+
+  Future<void> _startEmpty(WidgetRef ref) async {
+    ref.read(restTimerProvider.notifier).skip();
+    await ref.read(workoutRepositoryProvider).startSession();
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final session = ref.watch(activeSessionProvider).valueOrNull;
-    if (session == null) return const SizedBox.shrink();
-    return IconButton(
-      tooltip: 'Finalizar entrenamiento',
-      icon: const Icon(Icons.check_circle_rounded),
-      onPressed: () => _confirmEnd(context, ref, session),
+    final now = ref.watch(clockProvider)();
+    final routinesAsync = ref.watch(routinesProvider);
+
+    return LargeTitlePage(
+      eyebrow: longDate(now),
+      title: 'Entrenar',
+      actions: [
+        GlassIconButton(
+          icon: Icons.format_list_bulleted_rounded,
+          label: 'Rutinas',
+          onPressed: () => context.push('/workout/routines'),
+        ),
+      ],
+      slivers: [
+        const SliverToBoxAdapter(child: _ThisWeekCard()),
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(
+                AppSpace.page, 16, AppSpace.page, 0),
+            child: FilledButton.icon(
+              onPressed: () => _startEmpty(ref),
+              icon: const Icon(Icons.add_rounded, size: 22),
+              label: const Text('Empezar entrenamiento'),
+            ),
+          ),
+        ),
+        SliverToBoxAdapter(
+          child: SectionTitle(
+            'Rutinas',
+            actionLabel: 'Ver todas',
+            onAction: () => context.push('/workout/routines'),
+          ),
+        ),
+        routinesAsync.when(
+          loading: () => const SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: AppSpace.page),
+              child: SkeletonCard(height: 130),
+            ),
+          ),
+          error: (e, _) => SliverToBoxAdapter(child: Text('Error: $e')),
+          data: (routines) {
+            if (routines.isEmpty) {
+              return const SliverToBoxAdapter(child: _NoRoutines());
+            }
+            return SliverPadding(
+              padding: const EdgeInsets.symmetric(horizontal: AppSpace.page),
+              sliver: SliverList.separated(
+                itemCount: routines.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 10),
+                itemBuilder: (context, i) =>
+                    _RoutineCard(routine: routines[i]),
+              ),
+            );
+          },
+        ),
+        const SliverToBoxAdapter(child: _NearRecords()),
+      ],
     );
   }
+}
 
-  Future<void> _confirmEnd(
-    BuildContext context,
-    WidgetRef ref,
-    WorkoutSessionRow session,
-  ) async {
-    final confirmed = await showBlurredDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Finalizar entrenamiento'),
-        content: const Text(
-          '¿Quieres dar por terminada la sesión actual?',
+class _ThisWeekCard extends ConsumerWidget {
+  const _ThisWeekCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final now = ref.watch(clockProvider)();
+    final unit = ref.watch(settingsProvider).weightUnit;
+    final monday = mondayOf(now);
+    final summaries =
+        ref.watch(sessionSummariesProvider).valueOrNull ?? const <SessionSummary>[];
+    final week = summaries
+        .where((s) => !s.session.startedAt.isBefore(monday))
+        .toList(growable: false);
+    final days = {for (final s in week) s.session.startedAt.weekday};
+    final time = week.fold(Duration.zero, (a, s) => a + s.duration);
+    final volume = week.fold(0.0, (a, s) => a + s.totalVolumeKg);
+    final sets = week.fold(0, (a, s) => a + s.totalSets);
+    final accent = Theme.of(context).colorScheme.primary;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(AppSpace.page, 8, AppSpace.page, 0),
+      child: AppCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            CardHeader(
+              icon: Icons.calendar_today_rounded,
+              title: 'Esta semana',
+              color: accent,
+              trailing: week.isEmpty
+                  ? 'Sin entrenos'
+                  : '${week.length} ${week.length == 1 ? 'entreno' : 'entrenos'}',
+            ),
+            const SizedBox(height: 16),
+            WeekStrip(trainedWeekdays: days, todayWeekday: now.weekday),
+            const SizedBox(height: 18),
+            StatRow(
+              dense: true,
+              stats: [
+                StatItem('Tiempo', week.isEmpty ? '—' : durationLabel(time)),
+                StatItem(
+                  'Volumen',
+                  week.isEmpty ? '—' : formatVolumeInUnit(volume, unit),
+                ),
+                StatItem('Series', week.isEmpty ? '—' : '$sets'),
+              ],
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Finalizar'),
-          ),
-        ],
       ),
     );
-    if (confirmed != true) return;
-    ref.read(restTimerProvider.notifier).skip();
-    await ref.read(workoutRepositoryProvider).endSession(session.id);
   }
 }
 
-class _WorkoutBody extends ConsumerWidget {
-  const _WorkoutBody();
+class _RoutineCard extends ConsumerWidget {
+  const _RoutineCard({required this.routine});
+
+  final RoutineWithExercises routine;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final sessionAsync = ref.watch(activeSessionProvider);
-    return sessionAsync.when(
-      loading: () => const Center(child: CircularProgressIndicator()),
-      error: (error, _) => Center(child: Text('Error: $error')),
-      data: (session) {
-        if (session == null) return const _StartSessionView();
-        return _ActiveSessionView(session: session);
-      },
-    );
-  }
-}
-
-class _StartSessionView extends ConsumerWidget {
-  const _StartSessionView();
-
-  String _lastSessionLabel(DateTime? last, DateTime now) {
-    if (last == null) return 'Nunca';
-    final days = now.difference(last).inDays;
-    if (days == 0) return 'Hoy';
-    if (days == 1) return 'Ayer';
-    return 'Hace $days d';
-  }
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final routinesAsync = ref.watch(routinesProvider);
-    final statsAsync = ref.watch(historyStatsProvider);
-    final sumAsync = ref.watch(sessionSummariesProvider);
-    final now = ref.watch(clockProvider)();
-    final mono = ref.watch(settingsProvider).appearanceMode ==
-        AppearanceMode.mono;
-    final lastSession = sumAsync.maybeWhen(
-      data: (sums) => sums.isEmpty ? null : sums.first.session.startedAt,
-      orElse: () => null,
-    );
-
-    return RefreshIndicator(
-      onRefresh: () async {
-        ref.invalidate(routinesProvider);
-        ref.invalidate(sessionSummariesProvider);
-        ref.invalidate(historyStatsProvider);
-        await Future.delayed(const Duration(milliseconds: 500));
-      },
-      child: SingleChildScrollView(
-      physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
+    final text = Theme.of(context).textTheme;
+    final names = routine.exercises.map((e) => e.exercise.name).join(' · ');
+    return AppCard(
+      onTap: () =>
+          context.push('/workout/routines/${routine.routine.id}/edit'),
+      semanticLabel: 'Editar ${routine.routine.name}',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
               Expanded(
-                child: BentoTile(
-                  gradient:
-                      AppGradients.resolve(AppGradients.ocean, mono: mono),
-                  icon: Icons.calendar_today_rounded,
-                  label: 'Este mes',
-                  value: statsAsync.maybeWhen(
-                    data: (s) => '${s.sessionsThisMonth}',
-                    orElse: () => '…',
-                  ),
-                  subtitle: statsAsync.maybeWhen(
-                    data: (s) => s.sessionsThisMonth == 1 ? 'sesión' : 'sesiones',
-                    orElse: () => '',
-                  ),
-                  compact: true,
-                ),
+                child: Text(routine.routine.name, style: text.titleMedium),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: BentoTile(
-                  gradient:
-                      AppGradients.resolve(AppGradients.sunset, mono: mono),
-                  icon: Icons.history_rounded,
-                  label: 'Última',
-                  value: _lastSessionLabel(lastSession, now),
-                  subtitle: lastSession == null
-                      ? 'Empieza tu primera'
-                      : 'a las ${formatTime(lastSession)}',
-                  compact: true,
-                ),
+              Text(
+                '${routine.exerciseCount} ejercicios · ${routine.totalTargetSets} series',
+                style: text.labelMedium,
               ),
             ],
           ),
-          const NearPRCard(),
-          const SizedBox(height: 18),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: Row(
-              children: [
-                Text(
-                  'Mis rutinas',
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.3,
-                      ),
-                ),
-                const Spacer(),
-                TextButton.icon(
-                  onPressed: () => context.push('/workout/routines'),
-                  icon: const Icon(Icons.tune_rounded, size: 16),
-                  label: const Text('Gestionar'),
-                  style: TextButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                  ),
-                ),
-              ],
+          if (names.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              names,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: text.bodySmall,
             ),
-          ),
-          const SizedBox(height: 6),
-          routinesAsync.when(
-            loading: () => const Padding(
-              padding: EdgeInsets.all(24),
-              child: Center(child: CircularProgressIndicator()),
-            ),
-            error: (e, _) => Text('Error: $e'),
-            data: (routines) {
-              if (routines.isEmpty) {
-                return _NoRoutinesCard(
-                  onCreate: () => context.push('/workout/routines/new'),
-                );
-              }
-              return AnimationLimiter(
-                child: Column(
-                  children: [
-                    for (var i = 0; i < routines.length; i++)
-                      AnimationConfiguration.staggeredList(
-                        position: i,
-                        duration: const Duration(milliseconds: 360),
-                        child: SlideAnimation(
-                          verticalOffset: 18,
-                          child: FadeInAnimation(
-                            child: _RoutineQuickStart(routine: routines[i]),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              );
-            },
-          ),
-          const SizedBox(height: 20),
-          OutlinedButton.icon(
-            onPressed: () {
-              ref.read(restTimerProvider.notifier).skip();
-              ref.read(workoutRepositoryProvider).startSession();
-            },
-            icon: const Icon(Icons.play_arrow_rounded),
-            label: const Text('Empezar sesión vacía'),
-            style: OutlinedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(vertical: 14),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
-              ),
-            ),
-          ),
-        ],
-      ),
-      ),
-    );
-  }
-}
-
-class _NoRoutinesCard extends StatelessWidget {
-  const _NoRoutinesCard({required this.onCreate});
-
-  final VoidCallback onCreate;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(14),
-        color: scheme.surfaceContainerHigh,
-        border: Border.all(
-          color: scheme.outlineVariant.withValues(alpha: 0.4),
-        ),
-      ),
-      child: Column(
-        children: [
-          Icon(
-            Icons.checklist_rounded,
-            size: 32,
-            color: scheme.onSurfaceVariant,
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'Aún no tienes rutinas',
-            style: TextStyle(
-              color: scheme.onSurfaceVariant,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Crea una para empezar sesiones más rápido',
-            style: TextStyle(
-              color: scheme.onSurfaceVariant,
-              fontSize: 12,
-            ),
-          ),
-          const SizedBox(height: 12),
-          FilledButton.tonalIcon(
-            onPressed: onCreate,
-            icon: const Icon(Icons.add_rounded, size: 18),
-            label: const Text('Crear rutina'),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _RoutineQuickStart extends ConsumerWidget {
-  const _RoutineQuickStart({required this.routine});
-
-  final RoutineWithExercises routine;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final scheme = Theme.of(context).colorScheme;
-    return Container(
-      margin: const EdgeInsets.symmetric(vertical: 5),
-      padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(14),
-        color: scheme.surfaceContainerHigh,
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  routine.routine.name,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 15,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                if (routine.topMuscleGroups.isNotEmpty)
-                  Wrap(
-                    spacing: 5,
-                    runSpacing: 5,
-                    children: [
-                      for (final m in routine.topMuscleGroups)
-                        MusclePill(muscle: m, dense: true),
-                    ],
-                  ),
-                const SizedBox(height: 4),
-                Text(
-                  '${routine.exerciseCount} ejercicios · ${routine.totalTargetSets} series',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                ),
-              ],
-            ),
-          ),
-          FilledButton.tonalIcon(
+          ],
+          const SizedBox(height: 14),
+          FilledButton.tonal(
+            style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
             onPressed: () async {
               ref.read(restTimerProvider.notifier).skip();
               await ref
                   .read(workoutRepositoryProvider)
                   .startSessionFromRoutine(routine.routine.id);
             },
-            icon: const Icon(Icons.play_arrow_rounded, size: 18),
-            label: const Text('Empezar'),
+            child: const Text('Empezar rutina'),
           ),
         ],
       ),
@@ -426,211 +260,120 @@ class _RoutineQuickStart extends ConsumerWidget {
   }
 }
 
-class _ActiveSessionView extends ConsumerWidget {
-  const _ActiveSessionView({required this.session});
+class _NoRoutines extends StatelessWidget {
+  const _NoRoutines();
 
-  final WorkoutSessionRow session;
-
-  Future<void> _addExercise(BuildContext context, WidgetRef ref) async {
-    final picked = await ExercisePickerSheet.show(context);
-    if (picked == null) return;
-    await ref.read(workoutRepositoryProvider).addLoggedExercise(
-          sessionId: session.id,
-          exerciseId: picked.id,
-        );
-  }
-
-  Future<void> _confirmCancel(BuildContext context, WidgetRef ref) async {
-    final confirmed = await showBlurredDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Cancelar entrenamiento'),
-        content: const Text(
-          'Se descartará la sesión actual y los datos registrados.',
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpace.page),
+      child: AppCard(
+        padding: const EdgeInsets.fromLTRB(20, 22, 20, 18),
+        child: Column(
+          children: [
+            const Icon(Icons.format_list_bulleted_rounded,
+                size: 30, color: AppColors.label2),
+            const SizedBox(height: 10),
+            Text('Crea tu primera rutina', style: text.titleMedium),
+            const SizedBox(height: 4),
+            Text(
+              'Guarda ejercicios y series para empezar en un toque.',
+              textAlign: TextAlign.center,
+              style: text.bodySmall,
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton.tonal(
+                    style:
+                        FilledButton.styleFrom(minimumSize: const Size(0, 44)),
+                    onPressed: () => context.push('/workout/routines/new'),
+                    child: const Text('Crear rutina'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton.tonal(
+                    style:
+                        FilledButton.styleFrom(minimumSize: const Size(0, 44)),
+                    onPressed: () => context.push('/workout/routines'),
+                    child: const Text('Plantillas'),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Volver'),
-          ),
-          FilledButton.tonal(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Descartar sesión'),
-          ),
-        ],
       ),
     );
-    if (confirmed != true) return;
-    ref.read(restTimerProvider.notifier).skip();
-    await ref.read(workoutRepositoryProvider).cancelSession(session.id);
   }
+}
+
+/// Ejercicios en los que el último peso está cerca del récord.
+class _NearRecords extends ConsumerWidget {
+  const _NearRecords();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final scheme = Theme.of(context).colorScheme;
-    final loggedAsync = ref.watch(loggedExercisesProvider(session.id));
-
+    final list = ref.watch(nearPRsProvider).valueOrNull ?? const <NearPR>[];
+    if (list.isEmpty) return const SizedBox.shrink();
+    final unit = ref.watch(settingsProvider).weightUnit;
+    final text = Theme.of(context).textTheme;
+    final items = list.take(3).toList(growable: false);
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Container(
-          width: double.infinity,
-          margin: const EdgeInsets.fromLTRB(12, 12, 12, 4),
-          padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                scheme.primary.withValues(alpha: 0.12),
-                scheme.tertiary.withValues(alpha: 0.06),
-              ],
-            ),
-            border: Border.all(
-              color: scheme.primary.withValues(alpha: 0.15),
-            ),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 38,
-                height: 38,
-                decoration: BoxDecoration(
-                  color: scheme.primary.withValues(alpha: 0.15),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  Icons.timer_rounded,
-                  size: 20,
-                  color: scheme.primary,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    ElapsedTimer(
-                      startedAt: session.startedAt,
-                      style: Theme.of(context)
-                          .textTheme
-                          .titleLarge
-                          ?.copyWith(
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: -0.5,
-                            fontFeatures: const [
-                              FontFeature.tabularFigures(),
-                            ],
-                          ),
-                    ),
-                    Text(
-                      'Iniciado a las ${formatTime(session.startedAt)}',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: scheme.onSurfaceVariant,
-                          ),
-                    ),
-                  ],
-                ),
-              ),
-              TextButton(
-                onPressed: () => _confirmCancel(context, ref),
-                style: TextButton.styleFrom(
-                  foregroundColor: scheme.error,
-                ),
-                child: const Text('Descartar'),
-              ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: loggedAsync.when(
-            loading: () =>
-                const Center(child: CircularProgressIndicator()),
-            error: (error, _) => Center(child: Text('Error: $error')),
-            data: (entries) {
-              if (entries.isEmpty) {
-                return Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
+        const SectionTitle('Cerca de tu récord'),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpace.page),
+          child: AppCard(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+            child: Column(
+              children: [
+                for (var i = 0; i < items.length; i++) ...[
+                  if (i > 0) const Divider(),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
                     child: Column(
-                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Icon(
-                          Icons.add_circle_outline_rounded,
-                          size: 48,
-                          color: scheme.onSurfaceVariant
-                              .withValues(alpha: 0.6),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(items[i].exercise.name,
+                                  style: text.titleSmall),
+                            ),
+                            Text(
+                              'faltan ${formatWeight(items[i].gapKg, unit)}',
+                              style: text.labelMedium?.tabular.copyWith(
+                                color: AppColors.record,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
                         ),
-                        const SizedBox(height: 12),
-                        Text(
-                          'Aún no has añadido ejercicios.\nPulsa el botón para empezar.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: scheme.onSurfaceVariant,
-                            height: 1.5,
+                        const SizedBox(height: 8),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(3),
+                          child: LinearProgressIndicator(
+                            value: items[i].progressRatio,
+                            minHeight: 5,
+                            color: AppColors.record,
+                            backgroundColor: AppColors.fill3,
                           ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Último ${formatWeight(items[i].lastKg, unit)} × ${items[i].lastReps} · récord ${formatWeight(items[i].bestKg, unit)}',
+                          style: text.labelMedium?.tabular,
                         ),
                       ],
                     ),
                   ),
-                );
-              }
-              return ReorderableListView.builder(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                itemCount: entries.length,
-                buildDefaultDragHandles: false,
-                onReorder: (oldIndex, newIndex) async {
-                  if (newIndex > oldIndex) newIndex -= 1;
-                  final ids = entries.map((e) => e.logged.id).toList();
-                  final moved = ids.removeAt(oldIndex);
-                  ids.insert(newIndex, moved);
-                  await ref
-                      .read(workoutRepositoryProvider)
-                      .reorderLoggedExercises(
-                        sessionId: session.id,
-                        orderedIds: ids,
-                      );
-                },
-                itemBuilder: (context, index) {
-                  final entry = entries[index];
-                  return Padding(
-                    key: ValueKey(entry.logged.id),
-                    padding: EdgeInsets.zero,
-                    child: LoggedExerciseCard(
-                      entry: entry,
-                      indexInSession: index,
-                    ),
-                  );
-                },
-              );
-            },
-          ),
-        ),
-        const RestTimerBanner(),
-        SafeArea(
-          top: false,
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-            decoration: BoxDecoration(
-              border: Border(
-                top: BorderSide(
-                  color: scheme.outlineVariant.withValues(alpha: 0.2),
-                ),
-              ),
-            ),
-            child: SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                onPressed: () => _addExercise(context, ref),
-                icon: const Icon(Icons.add_rounded),
-                label: const Text('Añadir ejercicio'),
-                style: FilledButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                ),
-              ),
+                ],
+              ],
             ),
           ),
         ),

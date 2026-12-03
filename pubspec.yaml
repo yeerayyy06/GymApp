@@ -9,6 +9,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_localizations:
+    sdk: flutter
 
   cupertino_icons: ^1.0.8
 
@@ -36,9 +38,6 @@ dependencies:
   # Persistencia de preferencias
   shared_preferences: ^2.3.4
 
-  # Animación de PR
-  confetti: ^0.7.0
-
   # Skeleton loaders
   shimmer: ^3.0.0
 
@@ -50,9 +49,6 @@ dependencies:
 
   # Abrir enlaces externos (YouTube)
   url_launcher: ^6.3.1
-
-  # Animaciones escalonadas (staggered list entries)
-  flutter_staggered_animations: ^1.1.1
 
 dev_dependencies:
   flutter_test:

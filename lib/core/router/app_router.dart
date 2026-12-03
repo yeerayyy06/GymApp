@@ -132,10 +132,8 @@ final goRouterProvider = Provider<GoRouter>((ref) {
   );
 });
 
-/// Contenedor de ramas con crossfade + scale al cambiar de pestaña.
-/// Mantiene el estado de cada rama vivo (Offstage + IgnorePointer
-/// para las inactivas) como hace StatefulShellRoute.indexedStack,
-/// pero añade una transición suave.
+/// Contenedor de ramas: mantiene vivo el estado de cada pestaña y
+/// hace un fundido breve al cambiar (iOS no anima el cambio de tab).
 class _AnimatedBranchContainer extends StatelessWidget {
   const _AnimatedBranchContainer({
     required this.currentIndex,
@@ -156,20 +154,15 @@ class _AnimatedBranchContainer extends StatelessWidget {
   }
 
   Widget _branch({required bool active, required Widget child}) {
-    return AnimatedScale(
-      scale: active ? 1.0 : 0.98,
-      duration: const Duration(milliseconds: 260),
-      curve: Curves.easeOutCubic,
-      child: AnimatedOpacity(
-        opacity: active ? 1.0 : 0.0,
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOut,
-        child: IgnorePointer(
-          ignoring: !active,
-          child: TickerMode(
-            enabled: active,
-            child: child,
-          ),
+    return AnimatedOpacity(
+      opacity: active ? 1.0 : 0.0,
+      duration: const Duration(milliseconds: 160),
+      curve: Curves.easeOut,
+      child: IgnorePointer(
+        ignoring: !active,
+        child: TickerMode(
+          enabled: active,
+          child: ExcludeSemantics(excluding: !active, child: child),
         ),
       ),
     );

@@ -20,21 +20,24 @@ String formatWeight(
   bool includeUnit = true,
 }) {
   final v = unit.fromKg(kg);
-  final s = v == v.roundToDouble()
+  final s = _es(v == v.roundToDouble()
       ? v.toStringAsFixed(0)
-      : v.toStringAsFixed(1);
+      : v.toStringAsFixed(1));
   return includeUnit ? '$s ${unit.label}' : s;
 }
+
+/// Separador decimal español: "72,5".
+String _es(String n) => n.replaceAll('.', ',');
 
 /// Formatea un volumen acumulado (kg·rep). Cuando supera el umbral
 /// salta a toneladas / kilolibras.
 String formatVolumeInUnit(double kg, WeightUnit unit) {
   final v = unit.fromKg(kg);
   if (unit == WeightUnit.kg) {
-    if (v >= 1000) return '${(v / 1000).toStringAsFixed(1)} t';
+    if (v >= 1000) return '${_es((v / 1000).toStringAsFixed(1))} t';
     return '${v.toStringAsFixed(0)} kg';
   } else {
-    if (v >= 2000) return '${(v / 1000).toStringAsFixed(1)} klb';
+    if (v >= 2000) return '${_es((v / 1000).toStringAsFixed(1))} klb';
     return '${v.toStringAsFixed(0)} lb';
   }
 }

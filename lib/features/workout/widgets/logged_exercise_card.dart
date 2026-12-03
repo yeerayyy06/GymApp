@@ -1,505 +1,726 @@
-import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'dart:async';
 
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../../core/app_theme.dart';
 import '../../../core/database/app_database.dart';
+import '../../../core/domain/pr.dart';
 import '../../../core/providers/settings_providers.dart';
+import '../../../core/router/app_router.dart';
 import '../../../core/services/audio_service.dart';
-import '../../../core/utils/one_rep_max.dart';
+import '../../../core/services/settings_service.dart';
 import '../../../core/utils/weight_format.dart';
+import '../../../shared/date_labels.dart';
+import '../../../shared/widgets/action_sheet.dart';
+import '../../../shared/widgets/app_card.dart';
+import '../../../shared/widgets/liquid_glass.dart';
 import '../../exercises/widgets/exercise_video_sheet.dart';
 import '../../history/providers/history_providers.dart';
 import '../data/workout_repository.dart';
 import '../providers/rest_timer_provider.dart';
 import '../providers/workout_providers.dart';
-import 'pr_celebration.dart';
-import 'set_form_dialog.dart';
+import 'plate_calculator_dialog.dart';
+import 'record_toast.dart';
 
+/// Ejercicio de la sesión activa con su tabla de series al estilo
+/// Strong/Hevy: SERIE · ANTERIOR · KG · REPS · ✓. Cada fila se guarda al
+/// momento (borrador hasta marcar ✓), así que nada se pierde si iOS
+/// cierra la app.
 class LoggedExerciseCard extends ConsumerWidget {
   const LoggedExerciseCard({
     super.key,
     required this.entry,
-    this.indexInSession = 0,
+    required this.index,
+    required this.count,
   });
 
   final LoggedExerciseWithDetails entry;
-  final int indexInSession;
-
-  Future<void> _addSet(BuildContext context, WidgetRef ref) async {
-    final sets = ref.read(setsProvider(entry.logged.id)).valueOrNull ?? [];
-    final workingSets =
-        sets.where((s) => !s.isWarmup).toList(growable: false);
-    final lastWorkingSet =
-        workingSets.isEmpty ? null : workingSets.last;
-    final result = await SetFormDialog.show(
-      context,
-      exerciseName: entry.exercise.name,
-      setNumber: workingSets.length + 1,
-      initialWeightKg: lastWorkingSet?.weightKg,
-      initialReps: lastWorkingSet?.reps,
-      initialRpe: lastWorkingSet?.rpe,
-    );
-    if (result == null) return;
-
-    // Snapshot de PRs ANTES de insertar para detectar récord
-    final oldPRs = ref.read(allTimePRsProvider).valueOrNull ?? {};
-    final oldPR = oldPRs[entry.exercise.id];
-
-    await ref.read(workoutRepositoryProvider).addSet(
-          loggedExerciseId: entry.logged.id,
-          weightKg: result.weightKg,
-          reps: result.reps,
-          rpe: result.rpe,
-          isWarmup: result.isWarmup,
-        );
-    if (!result.isWarmup) {
-      final settings = ref.read(settingsProvider);
-      final restSeconds = settings.restSecondsFor(entry.exercise.id);
-      AudioService.warmUp();
-      ref.read(restTimerProvider.notifier).start(
-            duration: Duration(seconds: restSeconds),
-            exerciseId: entry.exercise.id,
-            exerciseName: entry.exercise.name,
-          );
-
-      // PR check
-      final est1RM = estimatedOneRepMax(
-        weightKg: result.weightKg,
-        reps: result.reps,
-      );
-      final kinds = <PRKind>{};
-      if (oldPR == null || result.weightKg > oldPR.bestWeightKg + 0.001) {
-        kinds.add(PRKind.weight);
-      }
-      if (oldPR == null || est1RM > oldPR.bestEst1RMKg + 0.001) {
-        kinds.add(PRKind.oneRm);
-      }
-      if (kinds.isNotEmpty && context.mounted) {
-        await PRCelebration.show(
-          context,
-          exerciseName: entry.exercise.name,
-          weightKg: result.weightKg,
-          reps: result.reps,
-          kinds: kinds,
-        );
-      }
-    }
-  }
-
-  Future<void> _editSet(
-    BuildContext context,
-    WidgetRef ref,
-    LoggedSetRow set,
-  ) async {
-    final result = await SetFormDialog.show(
-      context,
-      exerciseName: entry.exercise.name,
-      setNumber: set.setNumber,
-      initialWeightKg: set.weightKg,
-      initialReps: set.reps,
-      initialRpe: set.rpe,
-      initialIsWarmup: set.isWarmup,
-      isEditing: true,
-    );
-    if (result == null) return;
-    await ref.read(workoutRepositoryProvider).updateSet(
-          setId: set.id,
-          weightKg: result.weightKg,
-          reps: result.reps,
-          rpe: result.rpe,
-          isWarmup: result.isWarmup,
-        );
-  }
-
-  Future<void> _removeExercise(WidgetRef ref) async {
-    await ref
-        .read(workoutRepositoryProvider)
-        .removeLoggedExercise(entry.logged.id);
-  }
-
-  Future<void> _deleteSet(WidgetRef ref, String setId) async {
-    await ref.read(workoutRepositoryProvider).deleteSet(setId);
-  }
+  final int index;
+  final int count;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final scheme = Theme.of(context).colorScheme;
-    final setsAsync = ref.watch(setsProvider(entry.logged.id));
+    final text = Theme.of(context).textTheme;
+    final settings = ref.watch(settingsProvider);
+    final unit = settings.weightUnit;
+    final sets = ref.watch(setsProvider(entry.logged.id)).valueOrNull ?? const <LoggedSetRow>[];
+    final prev = ref
+        .watch(previousExerciseSetsProvider(
+          (exerciseId: entry.exercise.id, excludingSessionId: entry.logged.sessionId),
+        ))
+        .valueOrNull;
+    final prevSets = prev?.sets ?? const <LoggedSetRow>[];
+    final records = ref.watch(prEventsProvider).valueOrNull ?? const {};
+    final rest = settings.restSecondsFor(entry.exercise.id);
+    final subtitle = [
+      if (entry.exercise.equipment != null) entry.exercise.equipment!,
+      if (prev != null) 'Última vez: ${relativeDay(prev.sessionStartedAt, DateTime.now()).toLowerCase()}',
+    ].join(' · ');
 
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(14),
-        color: scheme.surfaceContainerHigh,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 4, 8),
-            child: Row(
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(AppSpace.page, 10, AppSpace.page, 0),
+      child: AppCard(
+        padding: const EdgeInsets.fromLTRB(16, 14, 10, 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              entry.exercise.name,
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .titleMedium
-                                  ?.copyWith(fontWeight: FontWeight.w700),
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          IconButton(
-                            tooltip: 'Ver técnica',
-                            icon: Icon(
-                              Icons.play_circle_outline_rounded,
-                              size: 18,
-                              color: scheme.primary,
-                            ),
-                            padding: EdgeInsets.zero,
-                            visualDensity: VisualDensity.compact,
-                            constraints: const BoxConstraints(),
-                            onPressed: () => ExerciseVideoSheet.show(
-                              context,
-                              entry.exercise.name,
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (entry.exercise.equipment != null) ...[
-                        const SizedBox(height: 2),
-                        Text(
-                          entry.exercise.equipment!,
-                          style: Theme.of(context)
-                              .textTheme
-                              .bodySmall
-                              ?.copyWith(color: scheme.onSurfaceVariant),
-                        ),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => context.push(AppRoutes.historyExercise(entry.exercise.id)),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(entry.exercise.name, style: text.titleMedium),
+                        if (subtitle.isNotEmpty)
+                          Text(subtitle, style: text.labelMedium),
                       ],
-                    ],
-                  ),
-                ),
-                ReorderableDragStartListener(
-                  index: indexInSession,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: Icon(
-                      Icons.drag_indicator_rounded,
-                      color: scheme.onSurfaceVariant.withValues(alpha: 0.5),
-                      size: 20,
                     ),
                   ),
                 ),
-                PopupMenuButton<String>(
-                  onSelected: (value) {
-                    if (value == 'remove') _removeExercise(ref);
-                  },
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(
-                      value: 'remove',
-                      child: ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        leading: Icon(Icons.delete_outline_rounded),
-                        title: Text('Eliminar ejercicio'),
-                      ),
-                    ),
-                  ],
+                _RestChip(
+                  seconds: rest,
+                  onTap: () => _pickRest(context, ref, rest),
+                ),
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => _menu(context, ref, sets),
+                  child: const Padding(
+                    padding: EdgeInsets.fromLTRB(10, 4, 6, 4),
+                    child: Icon(Icons.more_horiz_rounded, color: AppColors.label2),
+                  ),
                 ),
               ],
             ),
-          ),
-          _PreviousPerformance(
-            exerciseId: entry.exercise.id,
-            currentSessionId: entry.logged.sessionId,
-            loggedExerciseId: entry.logged.id,
-          ),
-          setsAsync.when(
-            loading: () => const Padding(
-              padding: EdgeInsets.all(16),
-              child: Center(child: CircularProgressIndicator()),
-            ),
-            error: (error, _) => Padding(
-              padding: const EdgeInsets.all(16),
-              child: Text('Error: $error'),
-            ),
-            data: (sets) {
-              if (sets.isEmpty) {
-                return Padding(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 16, vertical: 4),
-                  child: Text(
-                    'Aún no hay series',
-                    style: TextStyle(color: scheme.onSurfaceVariant),
-                  ),
-                );
-              }
-              final tiles = <Widget>[];
-              var workingCounter = 0;
-              for (final set in sets) {
-                final label =
-                    set.isWarmup ? null : (++workingCounter).toString();
-                tiles.add(
-                  _SetTile(
-                    label: label,
-                    set: set,
-                    onTap: () => _editSet(context, ref, set),
-                    onDelete: () => _deleteSet(ref, set.id),
-                  ),
-                );
-              }
-              return Column(children: tiles);
-            },
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(8, 4, 8, 10),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                onPressed: () => _addSet(context, ref),
-                icon: const Icon(Icons.add_rounded, size: 18),
-                label: const Text('Añadir serie'),
-                style: TextButton.styleFrom(
-                  foregroundColor: scheme.primary,
-                ),
+            const SizedBox(height: 12),
+            _HeaderRow(unit: unit),
+            const SizedBox(height: 4),
+            for (var i = 0; i < sets.length; i++)
+              _SetRow(
+                key: ValueKey(sets[i].id),
+                set: sets[i],
+                label: _labelFor(sets, i),
+                previous: i < prevSets.length ? prevSets[i] : null,
+                unit: unit,
+                isRecord: (records[sets[i].id] ?? const {}).isNotEmpty,
+                exercise: entry.exercise,
+                restSeconds: rest,
               ),
+            const SizedBox(height: 6),
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: _AddSetButton(onTap: () => _addSet(ref, sets)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Número de serie de trabajo (1, 2, 3…) o "C" para calentamiento.
+  String _labelFor(List<LoggedSetRow> sets, int i) {
+    if (sets[i].isWarmup) return 'C';
+    var n = 0;
+    for (var j = 0; j <= i; j++) {
+      if (!sets[j].isWarmup) n++;
+    }
+    return '$n';
+  }
+
+  Future<void> _addSet(WidgetRef ref, List<LoggedSetRow> sets) async {
+    HapticFeedback.selectionClick();
+    final last = sets.isEmpty ? null : sets.last;
+    await ref.read(workoutRepositoryProvider).addSet(
+          loggedExerciseId: entry.logged.id,
+          weightKg: last?.weightKg ?? 0,
+          reps: last?.reps ?? 0,
+          isWarmup: false,
+          isCompleted: false,
+        );
+  }
+
+  void _pickRest(BuildContext context, WidgetRef ref, int current) {
+    const options = [30, 45, 60, 75, 90, 120, 150, 180, 240, 300];
+    final notifier = ref.read(settingsProvider.notifier);
+    showActionSheet(
+      context,
+      title: 'Descanso para ${entry.exercise.name}',
+      actions: [
+        for (final s in options)
+          SheetAction(
+            label: '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}',
+            icon: s == current ? Icons.check_rounded : null,
+            onSelected: () => notifier.setExerciseRestSeconds(entry.exercise.id, s),
+          ),
+        SheetAction(
+          label: 'Usar el descanso por defecto',
+          icon: Icons.restart_alt_rounded,
+          onSelected: () => notifier.setExerciseRestSeconds(entry.exercise.id, null),
+        ),
+      ],
+    );
+  }
+
+  void _menu(BuildContext context, WidgetRef ref, List<LoggedSetRow> sets) {
+    final repo = ref.read(workoutRepositoryProvider);
+    final lastWeight = sets.isEmpty ? 0.0 : sets.last.weightKg;
+    showActionSheet(
+      context,
+      title: entry.exercise.name,
+      actions: [
+        SheetAction(
+          label: 'Ver técnica',
+          icon: Icons.play_circle_outline_rounded,
+          onSelected: () => ExerciseVideoSheet.show(context, entry.exercise.name),
+        ),
+        SheetAction(
+          label: 'Calculadora de discos',
+          icon: Icons.calculate_outlined,
+          onSelected: () => PlateCalculatorDialog.show(
+            context,
+            targetWeightKg: lastWeight > 0 ? lastWeight : 60,
+          ),
+        ),
+        SheetAction(
+          label: 'Historial del ejercicio',
+          icon: Icons.show_chart_rounded,
+          onSelected: () => context.push(AppRoutes.historyExercise(entry.exercise.id)),
+        ),
+        if (index > 0)
+          SheetAction(
+            label: 'Mover arriba',
+            icon: Icons.arrow_upward_rounded,
+            onSelected: () => repo.moveLoggedExercise(
+              sessionId: entry.logged.sessionId,
+              loggedExerciseId: entry.logged.id,
+              delta: -1,
             ),
           ),
+        if (index < count - 1)
+          SheetAction(
+            label: 'Mover abajo',
+            icon: Icons.arrow_downward_rounded,
+            onSelected: () => repo.moveLoggedExercise(
+              sessionId: entry.logged.sessionId,
+              loggedExerciseId: entry.logged.id,
+              delta: 1,
+            ),
+          ),
+        SheetAction(
+          label: 'Quitar ejercicio',
+          icon: Icons.delete_outline_rounded,
+          destructive: true,
+          onSelected: () => repo.removeLoggedExercise(entry.logged.id),
+        ),
+      ],
+    );
+  }
+}
+
+class _HeaderRow extends StatelessWidget {
+  const _HeaderRow({required this.unit});
+
+  final WeightUnit unit;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = Theme.of(context).textTheme.labelSmall?.copyWith(
+          color: AppColors.label3,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.4,
+        );
+    return Padding(
+      padding: const EdgeInsets.only(right: 6),
+      child: Row(
+        children: [
+          SizedBox(width: 40, child: Text('SERIE', style: style)),
+          Expanded(child: Text('ANTERIOR', style: style)),
+          SizedBox(
+            width: 70,
+            child: Text(unit.label.toUpperCase(), style: style, textAlign: TextAlign.center),
+          ),
+          const SizedBox(width: 8),
+          SizedBox(
+            width: 58,
+            child: Text('REPS', style: style, textAlign: TextAlign.center),
+          ),
+          const SizedBox(width: 8),
+          const SizedBox(width: 40),
         ],
       ),
     );
   }
 }
 
-class _PreviousPerformance extends ConsumerWidget {
-  const _PreviousPerformance({
-    required this.exerciseId,
-    required this.currentSessionId,
-    required this.loggedExerciseId,
+/// Una fila de la tabla. Guarda los cambios de peso/reps al vuelo y al
+/// marcar ✓ arranca el descanso y comprueba si es récord.
+class _SetRow extends ConsumerStatefulWidget {
+  const _SetRow({
+    super.key,
+    required this.set,
+    required this.label,
+    required this.previous,
+    required this.unit,
+    required this.isRecord,
+    required this.exercise,
+    required this.restSeconds,
   });
 
-  final String exerciseId;
-  final String currentSessionId;
-  final String loggedExerciseId;
+  final LoggedSetRow set;
+  final String label;
+  final LoggedSetRow? previous;
+  final WeightUnit unit;
+  final bool isRecord;
+  final ExerciseRow exercise;
+  final int restSeconds;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final asyncPrev = ref.watch(previousExerciseSetsProvider(
-      (exerciseId: exerciseId, excludingSessionId: currentSessionId),
-    ));
-    final unit = ref.watch(settingsProvider).weightUnit;
-    final currentSetsAsync = ref.watch(setsProvider(loggedExerciseId));
-    final scheme = Theme.of(context).colorScheme;
-    return asyncPrev.when(
-      loading: () => const SizedBox.shrink(),
-      error: (_, __) => const SizedBox.shrink(),
-      data: (prev) {
-        if (prev == null) return const SizedBox.shrink();
-        final prevWorking =
-            prev.sets.where((s) => !s.isWarmup).toList(growable: false);
-        if (prevWorking.isEmpty) return const SizedBox.shrink();
-        final prevTop = prevWorking
-            .reduce((a, b) => (a.weightKg * a.reps) >= (b.weightKg * b.reps) ? a : b);
-        final summary =
-            '${prevWorking.length}×${prevTop.reps} · ${formatWeight(prevTop.weightKg, unit)}';
-        final daysAgo = DateTime.now().difference(prev.sessionStartedAt).inDays;
-        final whenLabel = daysAgo == 0
-            ? 'hoy'
-            : daysAgo == 1
-                ? 'ayer'
-                : 'hace ${daysAgo}d';
+  ConsumerState<_SetRow> createState() => _SetRowState();
+}
 
-        // Delta vs sesión actual (si ya hay sets de trabajo registrados)
-        final currentWorking = currentSetsAsync.maybeWhen(
-          data: (sets) => sets.where((s) => !s.isWarmup).toList(),
-          orElse: () => <LoggedSetRow>[],
+class _SetRowState extends ConsumerState<_SetRow> {
+  late final TextEditingController _kg = TextEditingController(text: _kgText(widget.set));
+  late final TextEditingController _reps = TextEditingController(text: _repsText(widget.set));
+  final _kgFocus = FocusNode();
+  final _repsFocus = FocusNode();
+  Timer? _debounce;
+  bool _invalid = false;
+
+  String _kgText(LoggedSetRow s) {
+    if (s.weightKg == 0 && !s.isCompleted) return '';
+    return formatWeight(s.weightKg, widget.unit, includeUnit: false).replaceAll('.', ',');
+  }
+
+  String _repsText(LoggedSetRow s) => s.reps == 0 && !s.isCompleted ? '' : '${s.reps}';
+
+  late final WorkoutRepository _repo;
+
+  @override
+  void initState() {
+    super.initState();
+    _repo = ref.read(workoutRepositoryProvider);
+    _kgFocus.addListener(_onFocus);
+    _repsFocus.addListener(_onFocus);
+  }
+
+  @override
+  void didUpdateWidget(covariant _SetRow old) {
+    super.didUpdateWidget(old);
+    // Refleja cambios externos (copiar "anterior", unidades...) si no se
+    // está escribiendo en ese campo.
+    if (!_kgFocus.hasFocus && _parseKg(_kg.text) != widget.set.weightKg) {
+      _kg.text = _kgText(widget.set);
+    }
+    if (!_repsFocus.hasFocus && (int.tryParse(_reps.text) ?? 0) != widget.set.reps) {
+      _reps.text = _repsText(widget.set);
+    }
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _flush();
+    _kg.dispose();
+    _reps.dispose();
+    _kgFocus.dispose();
+    _repsFocus.dispose();
+    super.dispose();
+  }
+
+  double? _parseKg(String raw) {
+    final t = raw.trim().replaceAll(',', '.');
+    if (t.isEmpty) return 0;
+    final v = double.tryParse(t);
+    return v == null ? null : widget.unit.toKg(v);
+  }
+
+  void _onFocus() {
+    // Al entrar en un campo se selecciona todo para sobrescribir de una
+    // vez (como Strong); al salir de los dos, se guarda.
+    for (final (focus, controller) in [(_kgFocus, _kg), (_repsFocus, _reps)]) {
+      if (focus.hasFocus) {
+        controller.selection =
+            TextSelection(baseOffset: 0, extentOffset: controller.text.length);
+      }
+    }
+    if (!_kgFocus.hasFocus && !_repsFocus.hasFocus) _flush();
+  }
+
+  void _onChanged() {
+    if (_invalid) setState(() => _invalid = false);
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 450), _flush);
+  }
+
+  /// Guarda en la base de datos lo escrito (si cambió).
+  void _flush() {
+    _debounce?.cancel();
+    final kg = _parseKg(_kg.text);
+    final reps = int.tryParse(_reps.text.trim()) ?? 0;
+    final changedKg = kg != null && (kg - widget.set.weightKg).abs() > 0.0001;
+    final changedReps = reps != widget.set.reps;
+    if (!changedKg && !changedReps) return;
+    _repo.updateSetFields(
+      widget.set.id,
+      weightKg: changedKg ? kg : null,
+      reps: changedReps ? reps : null,
+    );
+  }
+
+  Future<void> _toggleComplete() async {
+    final set = widget.set;
+    if (set.isCompleted) {
+      HapticFeedback.selectionClick();
+      await _repo.updateSetFields(set.id, isCompleted: false);
+      return;
+    }
+    // Campos vacíos: se usa lo de la última vez (como Strong).
+    var kg = _parseKg(_kg.text) ?? set.weightKg;
+    var reps = int.tryParse(_reps.text.trim()) ?? 0;
+    final prev = widget.previous;
+    if (_kg.text.trim().isEmpty && prev != null) kg = prev.weightKg;
+    if (reps <= 0 && prev != null) reps = prev.reps;
+    if (reps <= 0) {
+      HapticFeedback.heavyImpact();
+      setState(() => _invalid = true);
+      _repsFocus.requestFocus();
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    HapticFeedback.mediumImpact();
+    _debounce?.cancel();
+    await _repo.updateSetFields(set.id, weightKg: kg, reps: reps, isCompleted: true);
+    if (set.isWarmup) return;
+
+    AudioService.warmUp();
+    ref.read(restTimerProvider.notifier).start(
+          duration: Duration(seconds: widget.restSeconds),
+          exerciseId: widget.exercise.id,
+          exerciseName: widget.exercise.name,
         );
-        Widget? deltaChip;
-        if (currentWorking.isNotEmpty) {
-          final currTop = currentWorking
-              .reduce((a, b) => (a.weightKg * a.reps) >= (b.weightKg * b.reps) ? a : b);
-          final weightDelta = currTop.weightKg - prevTop.weightKg;
-          final repDelta = currTop.reps - prevTop.reps;
-          final volDelta = (currTop.weightKg * currTop.reps) -
-              (prevTop.weightKg * prevTop.reps);
-          // Mostrar la dimensión más relevante
-          final List<String> parts = [];
-          Color color;
-          IconData icon;
-          if (weightDelta.abs() > 0.05) {
-            parts.add(
-              '${weightDelta > 0 ? '+' : ''}${unit.fromKg(weightDelta).toStringAsFixed(weightDelta.abs() < 10 ? 1 : 0)} ${unit.label}',
-            );
-          }
-          if (repDelta != 0) {
-            parts.add('${repDelta > 0 ? '+' : ''}$repDelta rep');
-          }
-          if (parts.isEmpty && volDelta.abs() > 0.5) {
-            parts.add(
-              '${volDelta > 0 ? '+' : ''}${unit.fromKg(volDelta).toStringAsFixed(0)} ${unit.label}',
-            );
-          }
-          final isUp = volDelta > 0.5 ||
-              (volDelta.abs() <= 0.5 && weightDelta > 0.05);
-          final isDown = volDelta < -0.5 ||
-              (volDelta.abs() <= 0.5 && weightDelta < -0.05);
-          if (isUp) {
-            color = const Color(0xFF22C55E);
-            icon = Icons.trending_up_rounded;
-          } else if (isDown) {
-            color = const Color(0xFFEF4444);
-            icon = Icons.trending_down_rounded;
-          } else {
-            color = scheme.onSurfaceVariant;
-            icon = Icons.trending_flat_rounded;
-          }
-          if (parts.isNotEmpty || !isUp && !isDown) {
-            deltaChip = Container(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(4),
-                color: color.withValues(alpha: 0.16),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(icon, size: 11, color: color),
-                  const SizedBox(width: 3),
-                  Text(
-                    parts.isEmpty ? 'igual' : parts.join(' · '),
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w700,
-                      color: color,
-                      letterSpacing: 0.2,
-                    ),
-                  ),
-                ],
-              ),
-            );
-          }
-        }
+    final kinds = await ref.read(historyRepositoryProvider).prKindsForSet(set.id);
+    if (kinds.isNotEmpty && mounted) {
+      showRecordToast(
+        context,
+        exerciseName: widget.exercise.name,
+        detail: '${formatWeight(kg, widget.unit)} × $reps',
+        isWeight: kinds.contains(PrKind.weight),
+      );
+    }
+  }
 
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(8),
-              color: scheme.surfaceContainerHighest,
-            ),
-            child: Row(
-              children: [
-                Icon(Icons.history_rounded,
-                    size: 12, color: scheme.onSurfaceVariant),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    'Última ($whenLabel): $summary',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                          fontWeight: FontWeight.w500,
-                        ),
+  void _copyPrevious() {
+    final prev = widget.previous;
+    if (prev == null || widget.set.isCompleted) return;
+    HapticFeedback.selectionClick();
+    _repo.updateSetFields(widget.set.id, weightKg: prev.weightKg, reps: prev.reps);
+  }
+
+  void _setTypeMenu() {
+    final set = widget.set;
+    showActionSheet(
+      context,
+      title: 'Serie ${widget.label}',
+      actions: [
+        SheetAction(
+          label: set.isWarmup ? 'Marcar como serie de trabajo' : 'Marcar como calentamiento',
+          subtitle: set.isWarmup ? null : 'No cuenta para volumen ni récords',
+          icon: Icons.local_fire_department_outlined,
+          onSelected: () => _repo.updateSetFields(set.id, isWarmup: !set.isWarmup),
+        ),
+        SheetAction(
+          label: 'Eliminar serie',
+          icon: Icons.delete_outline_rounded,
+          destructive: true,
+          onSelected: () => _repo.deleteSet(set.id),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final set = widget.set;
+    final done = set.isCompleted;
+    final prev = widget.previous;
+    final prevLabel = prev == null
+        ? '—'
+        : '${formatWeight(prev.weightKg, widget.unit, includeUnit: false).replaceAll('.', ',')} × ${prev.reps}';
+
+    final row = AnimatedContainer(
+      duration: const Duration(milliseconds: 200),
+      margin: const EdgeInsets.symmetric(vertical: 2),
+      padding: const EdgeInsets.fromLTRB(0, 4, 6, 4),
+      decoration: BoxDecoration(
+        color: done ? AppColors.green.withValues(alpha: 0.13) : Colors.transparent,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 40,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: _setTypeMenu,
+              child: Semantics(
+                button: true,
+                label: 'Serie ${widget.label}',
+                excludeSemantics: true,
+                onTap: _setTypeMenu,
+                child: Container(
+                  height: 32,
+                  margin: const EdgeInsets.only(right: 8),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: AppColors.fill4,
+                    borderRadius: BorderRadius.circular(8),
                   ),
+                  child: widget.isRecord
+                      ? const Icon(Icons.emoji_events_rounded, size: 16, color: AppColors.record)
+                      : Text(
+                          widget.label,
+                          style: text.titleSmall?.tabular.copyWith(
+                            color: set.isWarmup ? AppColors.orange : AppColors.label,
+                          ),
+                        ),
                 ),
-                if (deltaChip != null) ...[
-                  const SizedBox(width: 6),
-                  deltaChip,
-                ],
-              ],
+              ),
             ),
           ),
-        );
-      },
+          Expanded(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: _copyPrevious,
+              child: Text(
+                prevLabel,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: text.bodyMedium?.tabular.copyWith(color: AppColors.label3),
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 70,
+            child: _CellField(
+              controller: _kg,
+              focusNode: _kgFocus,
+              hint: prev == null ? '0' : formatWeight(prev.weightKg, widget.unit, includeUnit: false).replaceAll('.', ','),
+              decimal: true,
+              done: done,
+              onChanged: _onChanged,
+              onSubmitted: () => _repsFocus.requestFocus(),
+              semantic: 'Peso serie ${widget.label}',
+            ),
+          ),
+          const SizedBox(width: 8),
+          SizedBox(
+            width: 58,
+            child: _CellField(
+              controller: _reps,
+              focusNode: _repsFocus,
+              hint: prev == null ? '0' : '${prev.reps}',
+              decimal: false,
+              done: done,
+              invalid: _invalid,
+              onChanged: _onChanged,
+              onSubmitted: _flush,
+              semantic: 'Repeticiones serie ${widget.label}',
+            ),
+          ),
+          const SizedBox(width: 8),
+          _CheckButton(done: done, onTap: _toggleComplete, label: widget.label),
+        ],
+      ),
+    );
+
+    return Dismissible(
+      key: ValueKey('dismiss-${set.id}'),
+      direction: DismissDirection.endToStart,
+      background: Container(
+        margin: const EdgeInsets.symmetric(vertical: 2),
+        decoration: BoxDecoration(
+          color: AppColors.red,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        alignment: Alignment.centerRight,
+        padding: const EdgeInsets.only(right: 18),
+        child: const Icon(Icons.delete_rounded, color: Colors.white, size: 20),
+      ),
+      onDismissed: (_) => _repo.deleteSet(set.id),
+      child: row,
     );
   }
 }
 
-class _SetTile extends ConsumerWidget {
-  const _SetTile({
-    required this.label,
-    required this.set,
-    required this.onTap,
-    required this.onDelete,
+class _CellField extends StatelessWidget {
+  const _CellField({
+    required this.controller,
+    required this.focusNode,
+    required this.hint,
+    required this.decimal,
+    required this.done,
+    required this.onChanged,
+    required this.onSubmitted,
+    required this.semantic,
+    this.invalid = false,
   });
 
-  final String? label;
-  final LoggedSetRow set;
-  final VoidCallback onTap;
-  final VoidCallback onDelete;
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final String hint;
+  final bool decimal;
+  final bool done;
+  final bool invalid;
+  final VoidCallback onChanged;
+  final VoidCallback onSubmitted;
+  final String semantic;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final scheme = Theme.of(context).colorScheme;
-    final unit = ref.watch(settingsProvider).weightUnit;
-    final rpeText = set.rpe == null ? '' : '  ·  RPE ${set.rpe}';
-    return Dismissible(
-      key: ValueKey(set.id),
-      direction: DismissDirection.endToStart,
-      background: Container(
-        color: scheme.errorContainer,
-        alignment: Alignment.centerRight,
-        padding: const EdgeInsets.symmetric(horizontal: 24),
-        child: Icon(Icons.delete_rounded, color: scheme.onErrorContainer),
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return Semantics(
+      textField: true,
+      label: semantic,
+      child: TextField(
+        controller: controller,
+        focusNode: focusNode,
+        textAlign: TextAlign.center,
+        keyboardType: TextInputType.numberWithOptions(decimal: decimal),
+        textInputAction: decimal ? TextInputAction.next : TextInputAction.done,
+        inputFormatters: [
+          FilteringTextInputFormatter.allow(decimal ? RegExp(r'[0-9.,]') : RegExp(r'[0-9]')),
+          LengthLimitingTextInputFormatter(decimal ? 6 : 3),
+        ],
+        style: text.titleMedium?.tabular,
+        onChanged: (_) => onChanged(),
+        onSubmitted: (_) => onSubmitted(),
+        decoration: InputDecoration(
+          isDense: true,
+          hintText: hint,
+          hintStyle: text.titleMedium?.tabular.copyWith(color: AppColors.label4),
+          filled: true,
+          fillColor: done ? Colors.transparent : AppColors.fill4,
+          contentPadding: const EdgeInsets.symmetric(vertical: 7),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: invalid
+                ? const BorderSide(color: AppColors.red, width: 1.2)
+                : BorderSide.none,
+          ),
+        ),
       ),
-      onDismissed: (_) => onDelete(),
-      child: InkWell(
+    );
+  }
+}
+
+class _CheckButton extends StatelessWidget {
+  const _CheckButton({required this.done, required this.onTap, required this.label});
+
+  final bool done;
+  final VoidCallback onTap;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return GlassPress(
+      onTap: onTap,
+      pressedScale: 1.15,
+      haptic: false,
+      semanticLabel: done ? 'Desmarcar serie $label' : 'Completar serie $label',
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        width: 40,
+        height: 32,
+        decoration: BoxDecoration(
+          color: done ? AppColors.green : AppColors.fill3,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Icon(
+          Icons.check_rounded,
+          size: 20,
+          color: done ? Colors.black : AppColors.label2,
+        ),
+      ),
+    );
+  }
+}
+
+class _AddSetButton extends StatelessWidget {
+  const _AddSetButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: 'Añadir serie',
+      excludeSemantics: true,
+      onTap: onTap,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
         onTap: onTap,
-        child: Padding(
-          padding:
-              const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        child: Container(
+          height: 38,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: AppColors.fill4,
+            borderRadius: BorderRadius.circular(10),
+          ),
           child: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              SizedBox(
-                width: 28,
-                child: label == null
-                    ? Text(
-                        'W',
-                        style: Theme.of(context)
-                            .textTheme
-                            .labelSmall
-                            ?.copyWith(
-                              fontWeight: FontWeight.bold,
-                              color: scheme.tertiary,
-                            ),
-                        textAlign: TextAlign.center,
-                      )
-                    : Container(
-                        width: 24,
-                        height: 24,
-                        decoration: BoxDecoration(
-                          color: scheme.primary.withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(7),
-                        ),
-                        alignment: Alignment.center,
-                        child: Text(
-                          label!,
-                          style: Theme.of(context)
-                              .textTheme
-                              .labelSmall
-                              ?.copyWith(
-                                fontWeight: FontWeight.w700,
-                                color: scheme.primary,
-                              ),
-                        ),
-                      ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  '${formatWeight(set.weightKg, unit)}  ×  ${set.reps}$rpeText',
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        fontWeight: FontWeight.w500,
-                      ),
-                ),
+              const Icon(Icons.add_rounded, size: 18, color: AppColors.label),
+              const SizedBox(width: 6),
+              Text('Añadir serie', style: Theme.of(context).textTheme.titleSmall),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RestChip extends StatelessWidget {
+  const _RestChip({required this.seconds, required this.onTap});
+
+  final int seconds;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
+    return Semantics(
+      button: true,
+      label: 'Descanso $label',
+      excludeSemantics: true,
+      onTap: onTap,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+          decoration: BoxDecoration(
+            color: AppColors.fill4,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.timer_outlined, size: 14, color: AppColors.label2),
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: Theme.of(context).textTheme.labelMedium?.tabular.copyWith(
+                      color: AppColors.label,
+                      fontWeight: FontWeight.w600,
+                    ),
               ),
             ],
           ),

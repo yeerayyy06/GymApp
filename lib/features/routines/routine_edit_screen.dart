@@ -2,6 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/app_theme.dart';
+import '../../shared/widgets/app_card.dart';
+import '../../shared/widgets/large_title_page.dart';
+import '../../shared/widgets/liquid_glass.dart';
 import '../workout/widgets/exercise_picker_sheet.dart';
 import 'data/routine_models.dart';
 import 'providers/routine_providers.dart';
@@ -141,123 +145,94 @@ class _RoutineEditScreenState extends ConsumerState<RoutineEditScreen> {
   }
 
   Widget _buildForm(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          widget.isEditing ? 'Editar rutina' : 'Nueva rutina',
-          style: const TextStyle(
-            fontWeight: FontWeight.w700,
-            letterSpacing: -0.3,
+    final text = Theme.of(context).textTheme;
+    return LargeTitlePage(
+      showBack: true,
+      title: widget.isEditing ? 'Editar rutina' : 'Nueva rutina',
+      actions: [
+        GlassButton(
+          label: _saving ? 'Guardando…' : 'Guardar',
+          prominent: true,
+          height: 40,
+          onPressed: _saving ? null : _save,
+        ),
+      ],
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(AppSpace.page, 8, AppSpace.page, 0),
+          sliver: SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: _nameController,
+                  style: text.titleMedium,
+                  decoration: const InputDecoration(hintText: 'Nombre (p. ej. Push A)'),
+                  textCapitalization: TextCapitalization.sentences,
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _descriptionController,
+                  maxLines: 2,
+                  minLines: 1,
+                  decoration: const InputDecoration(hintText: 'Notas (opcional)'),
+                  textCapitalization: TextCapitalization.sentences,
+                ),
+                const SizedBox(height: 22),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Row(
+                    children: [
+                      Expanded(child: Text('Ejercicios', style: text.headlineSmall)),
+                      Text('${_exercises.length}', style: text.labelMedium),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+                if (_exercises.isEmpty)
+                  AppCard(
+                    child: Text(
+                      'Añade los ejercicios en el orden en que los haces.',
+                      style: text.bodySmall,
+                    ),
+                  )
+                else
+                  ReorderableListView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    buildDefaultDragHandles: false,
+                    itemCount: _exercises.length,
+                    proxyDecorator: (child, _, _) =>
+                        Material(type: MaterialType.transparency, child: child),
+                    onReorderItem: (oldIndex, newIndex) {
+                      setState(() {
+                        final item = _exercises.removeAt(oldIndex);
+                        _exercises.insert(newIndex, item);
+                      });
+                    },
+                    itemBuilder: (context, i) {
+                      final e = _exercises[i];
+                      return _ExerciseRow(
+                        key: ValueKey('${e.exerciseId}-$i'),
+                        draft: e,
+                        index: i + 1,
+                        reorderIndex: i,
+                        onTap: () => _editTargets(i),
+                        onDelete: () => _remove(i),
+                      );
+                    },
+                  ),
+                const SizedBox(height: 12),
+                FilledButton.tonalIcon(
+                  onPressed: _addExercise,
+                  icon: const Icon(Icons.add_rounded),
+                  label: const Text('Añadir ejercicio'),
+                ),
+              ],
+            ),
           ),
         ),
-        actions: [
-          TextButton(
-            onPressed: _saving ? null : _save,
-            child: Text(_saving ? '…' : 'Guardar'),
-          ),
-        ],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
-        children: [
-          TextField(
-            controller: _nameController,
-            decoration: InputDecoration(
-              labelText: 'Nombre',
-              hintText: 'Ej: Push A',
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-            ),
-            textCapitalization: TextCapitalization.sentences,
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _descriptionController,
-            maxLines: 2,
-            decoration: InputDecoration(
-              labelText: 'Notas (opcional)',
-              hintText: 'Pecho, hombro frontal y tríceps',
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-            ),
-            textCapitalization: TextCapitalization.sentences,
-          ),
-          const SizedBox(height: 22),
-          Row(
-            children: [
-              Text(
-                'Ejercicios',
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0.3,
-                    ),
-              ),
-              const Spacer(),
-              Text(
-                '${_exercises.length}',
-                style: TextStyle(color: scheme.onSurfaceVariant),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          if (_exercises.isEmpty)
-            Container(
-              padding: const EdgeInsets.all(24),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: scheme.outlineVariant.withValues(alpha: 0.5),
-                  style: BorderStyle.solid,
-                ),
-              ),
-              alignment: Alignment.center,
-              child: Text(
-                'Sin ejercicios. Pulsa el botón para añadir.',
-                style: TextStyle(color: scheme.onSurfaceVariant),
-              ),
-            )
-          else
-            ReorderableListView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              buildDefaultDragHandles: false,
-              itemCount: _exercises.length,
-              onReorder: (oldIndex, newIndex) {
-                setState(() {
-                  if (newIndex > oldIndex) newIndex -= 1;
-                  final item = _exercises.removeAt(oldIndex);
-                  _exercises.insert(newIndex, item);
-                });
-              },
-              itemBuilder: (context, i) {
-                final e = _exercises[i];
-                return _ExerciseRow(
-                  key: ValueKey('${e.exerciseId}-$i'),
-                  draft: e,
-                  index: i + 1,
-                  reorderIndex: i,
-                  onTap: () => _editTargets(i),
-                  onDelete: () => _remove(i),
-                );
-              },
-            ),
-          const SizedBox(height: 12),
-          OutlinedButton.icon(
-            onPressed: _addExercise,
-            icon: const Icon(Icons.add_rounded),
-            label: const Text('Añadir ejercicio'),
-            style: OutlinedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(vertical: 14),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-            ),
-          ),
-        ],
-      ),
+      ],
     );
   }
 }
@@ -287,18 +262,15 @@ class _ExerciseRow extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(12),
-        color: scheme.surfaceContainerHigh,
-        border: Border.all(
-          color: scheme.outlineVariant.withValues(alpha: 0.3),
-        ),
+        borderRadius: BorderRadius.circular(AppRadii.tile),
+        color: AppColors.surface1,
       ),
       child: Material(
         color: Colors.transparent,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppRadii.tile),
         child: InkWell(
           onTap: onTap,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(AppRadii.tile),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
             child: Row(
@@ -308,15 +280,15 @@ class _ExerciseRow extends StatelessWidget {
                   height: 28,
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
-                    color: scheme.primary.withValues(alpha: 0.12),
+                    color: AppColors.fill3,
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Text(
                     '$index',
-                    style: TextStyle(
-                      color: scheme.primary,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 12,
+                    style: const TextStyle(
+                      color: AppColors.label,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 13,
                     ),
                   ),
                 ),
@@ -352,8 +324,8 @@ class _ExerciseRow extends StatelessWidget {
                   ),
                 ),
                 IconButton(
-                  icon: Icon(Icons.close_rounded,
-                      size: 18, color: scheme.error),
+                  icon: const Icon(Icons.remove_circle_rounded,
+                      size: 22, color: AppColors.red),
                   onPressed: onDelete,
                   visualDensity: VisualDensity.compact,
                 ),

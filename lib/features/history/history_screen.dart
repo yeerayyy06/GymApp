@@ -1,194 +1,148 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_staggered_animations/flutter_staggered_animations.dart';
 
-import '../../core/utils/formatters.dart';
-import '../../shared/widgets/app_logo.dart';
+import '../../core/app_theme.dart';
+import '../../shared/date_labels.dart';
+import '../../shared/widgets/large_title_page.dart';
+import '../../shared/widgets/liquid_glass.dart';
 import '../../shared/widgets/skeleton.dart';
+import 'data/history_models.dart';
 import 'providers/history_providers.dart';
 import 'widgets/history_calendar.dart';
 import 'widgets/history_search_delegate.dart';
-import 'widgets/monthly_volume_card.dart';
 import 'widgets/recent_prs_card.dart';
 import 'widgets/session_card.dart';
-import 'widgets/stats_summary_card.dart';
-import 'widgets/weekly_volume_card.dart';
 
 class HistoryScreen extends ConsumerWidget {
   const HistoryScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final allSummariesAsync = ref.watch(sessionSummariesProvider);
-    final filteredAsync = ref.watch(filteredSessionSummariesProvider);
+    final allAsync = ref.watch(sessionSummariesProvider);
+    final filtered = ref.watch(filteredSessionSummariesProvider).valueOrNull;
     final selectedDay = ref.watch(selectedDayProvider);
+    final total = allAsync.valueOrNull?.length ?? 0;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const AppBarTitle(label: 'Historial'),
-        actions: [
-          IconButton(
-            tooltip: 'Buscar',
-            icon: const Icon(Icons.search_rounded),
-            onPressed: () =>
-                showSearch(context: context, delegate: HistorySearchDelegate()),
+    return LargeTitlePage(
+      title: 'Historial',
+      eyebrow: total == 0
+          ? null
+          : '$total ${total == 1 ? 'entrenamiento' : 'entrenamientos'}',
+      actions: [
+        GlassIconButton(
+          icon: Icons.search_rounded,
+          label: 'Buscar',
+          onPressed: () =>
+              showSearch(context: context, delegate: HistorySearchDelegate()),
+        ),
+      ],
+      slivers: allAsync.when(
+        loading: () => const [
+          SliverPadding(
+            padding: EdgeInsets.symmetric(horizontal: AppSpace.page),
+            sliver: SliverToBoxAdapter(
+              child: Column(
+                children: [
+                  SizedBox(height: 8),
+                  SkeletonCard(height: 300),
+                  SizedBox(height: 16),
+                  SkeletonCard(height: 160),
+                  SizedBox(height: 10),
+                  SkeletonCard(height: 160),
+                ],
+              ),
+            ),
           ),
         ],
-      ),
-      body: allSummariesAsync.when(
-        loading: () => const Padding(
-          padding: EdgeInsets.fromLTRB(12, 16, 12, 0),
-          child: SkeletonList(itemCount: 5, itemHeight: 130),
-        ),
-        error: (error, _) => Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text('Error: $error'),
-          ),
-        ),
-        data: (allSummaries) {
-          if (allSummaries.isEmpty) {
-            return const _EmptyHistoryView();
+        error: (e, _) => [SliverToBoxAdapter(child: Text('Error: $e'))],
+        data: (all) {
+          if (all.isEmpty) {
+            return const [
+              SliverFillRemaining(
+                hasScrollBody: false,
+                child: _EmptyHistory(),
+              ),
+            ];
           }
-          final filtered = filteredAsync.valueOrNull ?? allSummaries;
-          return RefreshIndicator(
-            onRefresh: () async {
-              ref.invalidate(sessionSummariesProvider);
-              ref.invalidate(volumeByMuscleProvider);
-              ref.invalidate(recentPRsProvider);
-              await Future.delayed(const Duration(milliseconds: 500));
-            },
-            child: AnimationLimiter(
-              child: CustomScrollView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              slivers: [
-              const SliverToBoxAdapter(child: HistoryCalendar()),
-              if (selectedDay != null)
-                SliverToBoxAdapter(
-                  child: _SelectedDayBanner(day: selectedDay),
-                ),
-              const SliverToBoxAdapter(child: StatsSummaryCard()),
+          final list = filtered ?? all;
+          return [
+            const SliverToBoxAdapter(child: HistoryCalendar()),
+            if (selectedDay == null)
               const SliverToBoxAdapter(child: RecentPRsCard()),
-              const SliverToBoxAdapter(child: WeeklyVolumeCard()),
-              const SliverToBoxAdapter(child: MonthlyVolumeCard()),
-              if (filtered.isEmpty)
-                SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.event_busy,
-                            size: 48,
-                            color: Theme.of(context).colorScheme.onSurfaceVariant,
-                          ),
-                          const SizedBox(height: 12),
-                          Text(
-                            'No hay entrenamientos este día',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurfaceVariant,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                )
-              else ...[
-                SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                  sliver: SliverToBoxAdapter(
-                    child: Text(
-                      'Entrenamientos',
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurfaceVariant,
-                            fontWeight: FontWeight.w600,
-                            letterSpacing: 0.8,
-                          ),
-                    ),
-                  ),
-                ),
-                SliverList.builder(
-                  itemCount: filtered.length,
-                  itemBuilder: (context, index) {
-                    return AnimationConfiguration.staggeredList(
-                      position: index,
-                      duration: const Duration(milliseconds: 380),
-                      child: SlideAnimation(
-                        verticalOffset: 24,
-                        child: FadeInAnimation(
-                          child: SessionCard(summary: filtered[index]),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ],
-                const SliverPadding(padding: EdgeInsets.only(bottom: 16)),
-              ],
-            ),
-            ),
-          );
+            if (selectedDay != null)
+              SliverToBoxAdapter(child: _DayFilter(day: selectedDay)),
+            if (list.isEmpty)
+              const SliverToBoxAdapter(child: _NoSessionsThatDay())
+            else
+              ..._monthSections(context, list),
+          ];
         },
       ),
     );
   }
+
+  List<Widget> _monthSections(BuildContext context, List<SessionSummary> list) {
+    final text = Theme.of(context).textTheme;
+    final groups = <DateTime, List<SessionSummary>>{};
+    for (final s in list) {
+      final d = s.session.startedAt;
+      groups.putIfAbsent(DateTime(d.year, d.month), () => []).add(s);
+    }
+    final slivers = <Widget>[];
+    for (final entry in groups.entries) {
+      final n = entry.value.length;
+      slivers.add(SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+              AppSpace.page + 4, AppSpace.section, AppSpace.page + 4, 10),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(
+                child: Text(monthYear(entry.key), style: text.headlineSmall),
+              ),
+              Text(
+                '$n ${n == 1 ? 'entreno' : 'entrenos'}',
+                style: text.labelMedium,
+              ),
+            ],
+          ),
+        ),
+      ));
+      slivers.add(SliverPadding(
+        padding: const EdgeInsets.symmetric(horizontal: AppSpace.page),
+        sliver: SliverList.separated(
+          itemCount: n,
+          separatorBuilder: (_, _) => const SizedBox(height: 10),
+          itemBuilder: (context, i) => SessionCard(summary: entry.value[i]),
+        ),
+      ));
+    }
+    return slivers;
+  }
 }
 
-class _SelectedDayBanner extends ConsumerWidget {
-  const _SelectedDayBanner({required this.day});
+class _DayFilter extends ConsumerWidget {
+  const _DayFilter({required this.day});
 
   final DateTime day;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final scheme = Theme.of(context).colorScheme;
-    return Container(
-      margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: scheme.primary.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: scheme.primary.withValues(alpha: 0.2),
-        ),
-      ),
+    final text = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(AppSpace.page, 12, AppSpace.page, 0),
       child: Row(
         children: [
-          Icon(
-            Icons.filter_alt_rounded,
-            size: 18,
-            color: scheme.primary,
-          ),
-          const SizedBox(width: 8),
           Expanded(
             child: Text(
-              formatDate(day),
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: scheme.primary,
-                    fontWeight: FontWeight.w500,
-                  ),
+              capitalize(longDate(day)),
+              style: text.titleSmall,
             ),
           ),
-          SizedBox(
-            height: 28,
-            child: TextButton(
-              style: TextButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                visualDensity: VisualDensity.compact,
-              ),
-              onPressed: () =>
-                  ref.read(selectedDayProvider.notifier).state = null,
-              child: const Text('Quitar filtro'),
-            ),
+          TextButton(
+            onPressed: () => ref.read(selectedDayProvider.notifier).state = null,
+            child: const Text('Ver todo'),
           ),
         ],
       ),
@@ -196,58 +150,45 @@ class _SelectedDayBanner extends ConsumerWidget {
   }
 }
 
-class _EmptyHistoryView extends StatelessWidget {
-  const _EmptyHistoryView();
+class _NoSessionsThatDay extends StatelessWidget {
+  const _NoSessionsThatDay();
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 96,
-              height: 96,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [
-                    scheme.primary.withValues(alpha: 0.15),
-                    scheme.tertiary.withValues(alpha: 0.1),
-                  ],
-                ),
-              ),
-              child: Icon(
-                Icons.history_rounded,
-                size: 48,
-                color: scheme.primary.withValues(alpha: 0.6),
-              ),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(32, 32, 32, 0),
+      child: Text(
+        'No entrenaste este día.',
+        textAlign: TextAlign.center,
+        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              color: AppColors.label2,
             ),
-            const SizedBox(height: 24),
-            Text(
-              'Sin entrenamientos aún',
-              style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -0.3,
-                  ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Cuando termines una sesión aparecerá aquí, con tus PRs, '
-              'volumen total y progresión por ejercicio.',
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                    height: 1.5,
-                  ),
-            ),
-          ],
-        ),
+      ),
+    );
+  }
+}
+
+class _EmptyHistory extends StatelessWidget {
+  const _EmptyHistory();
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(40, 0, 40, 80),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const Icon(Icons.history_rounded, size: 44, color: AppColors.label3),
+          const SizedBox(height: 14),
+          Text('Aún no hay entrenamientos', style: text.titleMedium),
+          const SizedBox(height: 6),
+          Text(
+            'Cuando termines uno aparecerá aquí, con su duración, volumen y récords.',
+            textAlign: TextAlign.center,
+            style: text.bodySmall,
+          ),
+        ],
       ),
     );
   }

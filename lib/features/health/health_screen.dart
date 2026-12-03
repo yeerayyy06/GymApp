@@ -1,13 +1,23 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/app_theme.dart';
 import '../../core/providers/clock_provider.dart';
 import '../../core/services/health_service.dart';
-import '../../shared/widgets/app_logo.dart';
+import '../../shared/date_labels.dart';
+import '../../shared/widgets/app_card.dart';
+import '../../shared/widgets/large_title_page.dart';
 import '../../shared/widgets/line_chart_card.dart';
 import 'providers/health_providers.dart';
 import 'widgets/activity_rings.dart';
 import 'widgets/sleep_sheet.dart';
+
+String _sleepLabel(int minutes) {
+  final h = minutes ~/ 60;
+  final m = minutes % 60;
+  if (h == 0) return '$m min';
+  return m == 0 ? '$h h' : '$h h $m min';
+}
 
 class HealthScreen extends ConsumerWidget {
   const HealthScreen({super.key});
@@ -16,171 +26,135 @@ class HealthScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final health = ref.watch(healthProvider);
     final now = ref.watch(clockProvider)();
-    final scheme = Theme.of(context).colorScheme;
-    final today = now;
 
-    final sleep = health.sleepFor(today);
-    final water = health.waterFor(today);
-    final sets = ref.watch(todaySetsProvider);
-
-    final sleepProgress = sleep == null
-        ? 0.0
-        : sleep.minutes / health.sleepGoalMinutes;
-    final waterProgress = health.waterGoalGlasses == 0
-        ? 0.0
-        : water / health.waterGoalGlasses;
-    final trainProgress = sets / dailySetsGoal;
-
-    return Scaffold(
-      appBar: AppBar(title: const AppBarTitle(label: 'Salud')),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
-        children: [
-          // ── Anillos ──
-          Container(
-            margin: const EdgeInsets.fromLTRB(0, 4, 0, 4),
-            padding: const EdgeInsets.symmetric(vertical: 20),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(20),
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  scheme.primary.withValues(alpha: 0.12),
-                  scheme.tertiary.withValues(alpha: 0.06),
-                ],
-              ),
-            ),
-            child: Column(
-              children: [
-                ActivityRings(
-                  size: 190,
-                  rings: [
-                    RingData(
-                      progress: sleepProgress,
-                      color: const Color(0xFF60A5FA),
-                      trackColor:
-                          const Color(0xFF60A5FA).withValues(alpha: 0.18),
-                      icon: Icons.bedtime_rounded,
-                    ),
-                    RingData(
-                      progress: trainProgress,
-                      color: const Color(0xFF34D399),
-                      trackColor:
-                          const Color(0xFF34D399).withValues(alpha: 0.18),
-                      icon: Icons.fitness_center_rounded,
-                    ),
-                    RingData(
-                      progress: waterProgress,
-                      color: const Color(0xFF22D3EE),
-                      trackColor:
-                          const Color(0xFF22D3EE).withValues(alpha: 0.18),
-                      icon: Icons.water_drop_rounded,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                  children: [
-                    _RingLegend(
-                      color: const Color(0xFF60A5FA),
-                      label: 'Sueño',
-                      value: sleep == null
-                          ? '—'
-                          : '${sleep.hours.toStringAsFixed(1)}h',
-                    ),
-                    _RingLegend(
-                      color: const Color(0xFF34D399),
-                      label: 'Entreno',
-                      value: '$sets ser',
-                    ),
-                    _RingLegend(
-                      color: const Color(0xFF22D3EE),
-                      label: 'Agua',
-                      value: '$water vasos',
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 4),
-          // ── Sueño ──
-          _SleepCard(health: health, now: now),
-          // ── Agua ──
-          _WaterCard(health: health, now: now),
-          // ── Tendencia de sueño ──
-          LineChartCard(
-            title: 'Sueño (últimos 30 días)',
+    return LargeTitlePage(
+      eyebrow: longDate(now),
+      title: 'Salud',
+      slivers: [
+        SliverToBoxAdapter(child: _RingsSummary(health: health, now: now)),
+        SliverToBoxAdapter(child: _SleepCard(health: health, now: now)),
+        SliverToBoxAdapter(child: _WaterCard(health: health, now: now)),
+        SliverToBoxAdapter(
+          child: LineChartCard(
+            title: 'Tendencia de sueño',
             icon: Icons.bedtime_rounded,
-            points: _sleepPoints(health, now),
+            color: AppColors.sleep,
+            points: _sleepPoints(health),
             unit: ' h',
             daysWindow: 30,
-            emptyMessage: 'Registra al menos 2 noches para ver la tendencia',
+            emptyMessage: 'Registra al menos dos noches para ver la tendencia.',
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
-  List<ChartPoint> _sleepPoints(HealthData health, DateTime now) {
+  static List<ChartPoint> _sleepPoints(HealthData health) {
     final points = <ChartPoint>[];
     health.sleepByDate.forEach((key, entry) {
-      final parts = key.split('-');
-      if (parts.length == 3) {
-        final d = DateTime(
-          int.parse(parts[0]),
-          int.parse(parts[1]),
-          int.parse(parts[2]),
-        );
-        points.add(ChartPoint(time: d, value: entry.hours));
-      }
+      final p = key.split('-');
+      if (p.length != 3) return;
+      points.add(ChartPoint(
+        time: DateTime(int.parse(p[0]), int.parse(p[1]), int.parse(p[2])),
+        value: entry.hours,
+      ));
     });
     return points;
   }
 }
 
-class _RingLegend extends StatelessWidget {
-  const _RingLegend({
-    required this.color,
-    required this.label,
-    required this.value,
-  });
+class _RingsSummary extends ConsumerWidget {
+  const _RingsSummary({required this.health, required this.now});
 
-  final Color color;
-  final String label;
-  final String value;
+  final HealthData health;
+  final DateTime now;
 
   @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
+  Widget build(BuildContext context, WidgetRef ref) {
+    final sleep = health.sleepFor(now);
+    final water = health.waterFor(now);
+    final sets = ref.watch(todaySetsProvider);
+    final text = Theme.of(context).textTheme;
+
+    final metrics = [
+      (
+        label: 'Sueño',
+        color: AppColors.sleep,
+        value: sleep == null ? '—' : _sleepLabel(sleep.minutes),
+        goal: 'de ${_sleepLabel(health.sleepGoalMinutes)}',
+        progress: sleep == null ? 0.0 : sleep.minutes / health.sleepGoalMinutes,
+        icon: Icons.bedtime_rounded,
+      ),
+      (
+        label: 'Entreno',
+        color: AppColors.training,
+        value: '$sets',
+        goal: 'de $dailySetsGoal series',
+        progress: sets / dailySetsGoal,
+        icon: Icons.fitness_center_rounded,
+      ),
+      (
+        label: 'Agua',
+        color: AppColors.water,
+        value: '$water',
+        goal: 'de ${health.waterGoalGlasses} vasos',
+        progress: health.waterGoalGlasses == 0
+            ? 0.0
+            : water / health.waterGoalGlasses,
+        icon: Icons.water_drop_rounded,
+      ),
+    ];
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(AppSpace.page, 8, AppSpace.page, 0),
+      child: AppCard(
+        padding: const EdgeInsets.fromLTRB(16, 18, 16, 18),
+        child: Row(
           children: [
-            Container(
-              width: 8,
-              height: 8,
-              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+            ActivityRings(
+              size: 150,
+              rings: [
+                for (final m in metrics)
+                  RingData(
+                    progress: m.progress,
+                    color: m.color,
+                    trackColor: m.color.withValues(alpha: 0.2),
+                    icon: m.icon,
+                  ),
+              ],
             ),
-            const SizedBox(width: 5),
-            Text(
-              label,
-              style: Theme.of(context).textTheme.labelSmall,
+            const SizedBox(width: 20),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (var i = 0; i < metrics.length; i++) ...[
+                    if (i > 0) const SizedBox(height: 12),
+                    Text(metrics[i].label,
+                        style: text.titleSmall?.copyWith(color: metrics[i].color)),
+                    Text.rich(
+                      TextSpan(
+                        children: [
+                          TextSpan(
+                            text: metrics[i].value,
+                            style: text.headlineSmall?.copyWith(height: 1.15),
+                          ),
+                          TextSpan(
+                            text: '  ${metrics[i].goal}',
+                            style: text.labelMedium,
+                          ),
+                        ],
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ],
+              ),
             ),
           ],
         ),
-        const SizedBox(height: 2),
-        Text(
-          value,
-          style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.3,
-                color: color,
-              ),
-        ),
-      ],
+      ),
     );
   }
 }
@@ -193,54 +167,119 @@ class _SleepCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final scheme = Theme.of(context).colorScheme;
-    final entry = health.sleepFor(now);
-    return Container(
-      margin: const EdgeInsets.symmetric(vertical: 4),
-      padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
-        color: scheme.surfaceContainerHigh,
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 40,
-            height: 40,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(12),
-              color: const Color(0xFF60A5FA).withValues(alpha: 0.15),
+    final text = Theme.of(context).textTheme;
+    final today = health.sleepFor(now);
+    final days = [
+      for (var i = 6; i >= 0; i--) DateTime(now.year, now.month, now.day - i),
+    ];
+    final maxMin = [
+      health.sleepGoalMinutes,
+      for (final d in days) health.sleepFor(d)?.minutes ?? 0,
+    ].reduce((a, b) => a > b ? a : b);
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(AppSpace.page, 10, AppSpace.page, 0),
+      child: AppCard(
+        onTap: () => SleepSheet.show(context, ref, now),
+        semanticLabel: 'Registrar sueño',
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const CardHeader(
+              icon: Icons.bedtime_rounded,
+              title: 'Sueño',
+              color: AppColors.sleep,
+              trailing: 'Anoche',
+              showChevron: true,
             ),
-            child: const Icon(Icons.bedtime_rounded,
-                color: Color(0xFF60A5FA), size: 20),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            const SizedBox(height: 10),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                Text(
-                  'Sueño de hoy',
-                  style: Theme.of(context)
-                      .textTheme
-                      .bodyMedium
-                      ?.copyWith(fontWeight: FontWeight.w600),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (today == null)
+                        Text('Sin registrar', style: text.headlineSmall)
+                      else
+                        MetricText(
+                          value: '${today.minutes ~/ 60}',
+                          unit: 'h ${today.minutes % 60} min',
+                        ),
+                      const SizedBox(height: 4),
+                      if (today == null)
+                        Text('Toca para añadir cuánto dormiste',
+                            style: text.labelMedium)
+                      else
+                        Row(
+                          children: [
+                            for (var q = 1; q <= 5; q++)
+                              Padding(
+                                padding: const EdgeInsets.only(right: 4),
+                                child: Container(
+                                  width: 8,
+                                  height: 8,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: q <= today.quality
+                                        ? AppColors.sleep
+                                        : AppColors.fill3,
+                                  ),
+                                ),
+                              ),
+                            const SizedBox(width: 4),
+                            Text('Calidad ${today.quality}/5',
+                                style: text.labelMedium),
+                          ],
+                        ),
+                    ],
+                  ),
                 ),
-                Text(
-                  entry == null
-                      ? 'Sin registrar'
-                      : '${entry.hours.toStringAsFixed(1)} h · calidad ${entry.quality}/5',
-                  style: Theme.of(context).textTheme.bodySmall,
+                const SizedBox(width: 12),
+                SizedBox(
+                  height: 64,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      for (final d in days)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 6),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.end,
+                            children: [
+                              Container(
+                                width: 10,
+                                height: 4 +
+                                    40 *
+                                        ((health.sleepFor(d)?.minutes ?? 0) /
+                                            (maxMin == 0 ? 1 : maxMin)),
+                                decoration: BoxDecoration(
+                                  color: health.sleepFor(d) == null
+                                      ? AppColors.fill3
+                                      : AppColors.sleep.withValues(
+                                          alpha: d.day == now.day ? 1 : 0.55),
+                                  borderRadius: BorderRadius.circular(3),
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                weekdayInitials[d.weekday - 1],
+                                style: text.labelSmall?.copyWith(
+                                  fontSize: 10,
+                                  color: AppColors.label3,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ],
             ),
-          ),
-          FilledButton.tonal(
-            onPressed: () => SleepSheet.show(context, ref, now),
-            child: Text(entry == null ? 'Registrar' : 'Editar'),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -254,91 +293,110 @@ class _WaterCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final scheme = Theme.of(context).colorScheme;
     final glasses = health.waterFor(now);
     final goal = health.waterGoalGlasses;
-    const cyan = Color(0xFF22D3EE);
-    return Container(
-      margin: const EdgeInsets.symmetric(vertical: 4),
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
-        color: scheme.surfaceContainerHigh,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(12),
-                  color: cyan.withValues(alpha: 0.15),
-                ),
-                child: const Icon(Icons.water_drop_rounded,
-                    color: cyan, size: 20),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Hidratación',
-                      style: Theme.of(context)
-                          .textTheme
-                          .bodyMedium
-                          ?.copyWith(fontWeight: FontWeight.w600),
-                    ),
-                    Text(
-                      '$glasses de $goal vasos',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ],
-                ),
-              ),
-              IconButton(
-                icon: const Icon(Icons.remove_circle_outline_rounded),
-                color: cyan,
-                onPressed: glasses > 0
-                    ? () => ref
-                        .read(healthProvider.notifier)
-                        .setWater(now, glasses - 1)
-                    : null,
-              ),
-              IconButton(
-                icon: const Icon(Icons.add_circle_rounded),
-                color: cyan,
-                onPressed: () => ref
-                    .read(healthProvider.notifier)
-                    .setWater(now, glasses + 1),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              for (var i = 0; i < goal; i++)
+    final notifier = ref.read(healthProvider.notifier);
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(AppSpace.page, 10, AppSpace.page, 0),
+      child: AppCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const CardHeader(
+              icon: Icons.water_drop_rounded,
+              title: 'Agua',
+              color: AppColors.water,
+              trailing: 'Hoy',
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
                 Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 2),
-                    child: Container(
-                      height: 10,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(3),
-                        color: i < glasses
-                            ? cyan
-                            : scheme.surfaceContainerHighest,
+                  child: MetricText(value: '$glasses', unit: 'de $goal vasos'),
+                ),
+                _RoundButton(
+                  icon: Icons.remove_rounded,
+                  label: 'Quitar vaso',
+                  onTap: glasses > 0
+                      ? () => notifier.setWater(now, glasses - 1)
+                      : null,
+                ),
+                const SizedBox(width: 10),
+                _RoundButton(
+                  icon: Icons.add_rounded,
+                  label: 'Añadir vaso',
+                  filled: true,
+                  onTap: () => notifier.setWater(now, glasses + 1),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                for (var i = 0; i < goal; i++) ...[
+                  if (i > 0) const SizedBox(width: 5),
+                  Expanded(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => notifier.setWater(now, i + 1 == glasses ? i : i + 1),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 220),
+                        height: 26,
+                        decoration: BoxDecoration(
+                          color: i < glasses ? AppColors.water : AppColors.fill4,
+                          borderRadius: BorderRadius.circular(7),
+                        ),
                       ),
                     ),
                   ),
-                ),
-            ],
+                ],
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RoundButton extends StatelessWidget {
+  const _RoundButton({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.filled = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
+  final bool filled;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: label,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          width: 40,
+          height: 40,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: filled
+                ? AppColors.water.withValues(alpha: onTap == null ? 0.3 : 1)
+                : AppColors.fill3,
           ),
-        ],
+          child: Icon(
+            icon,
+            size: 22,
+            color: filled
+                ? Colors.black
+                : (onTap == null ? AppColors.label3 : AppColors.label),
+          ),
+        ),
       ),
     );
   }

@@ -1,27 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/app_theme.dart';
 import '../../../core/providers/clock_provider.dart';
-import '../../../core/utils/formatters.dart';
+import '../../../shared/date_labels.dart';
+import '../../../shared/widgets/app_card.dart';
 import '../providers/history_providers.dart';
 
-const List<String> _monthsEs = [
-  'Enero',
-  'Febrero',
-  'Marzo',
-  'Abril',
-  'Mayo',
-  'Junio',
-  'Julio',
-  'Agosto',
-  'Septiembre',
-  'Octubre',
-  'Noviembre',
-  'Diciembre',
-];
-
-const List<String> _weekdayLetters = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
-
+/// Calendario mensual compacto: los días entrenados van rellenos y al
+/// tocar uno se filtra la lista.
 class HistoryCalendar extends ConsumerStatefulWidget {
   const HistoryCalendar({super.key});
 
@@ -30,156 +17,151 @@ class HistoryCalendar extends ConsumerStatefulWidget {
 }
 
 class _HistoryCalendarState extends ConsumerState<HistoryCalendar> {
-  late DateTime _viewedMonth;
+  late DateTime _month;
 
   @override
   void initState() {
     super.initState();
     final now = ref.read(clockProvider)();
-    _viewedMonth = DateTime(now.year, now.month);
+    _month = DateTime(now.year, now.month);
   }
 
-  void _prevMonth() {
-    setState(() {
-      _viewedMonth = DateTime(_viewedMonth.year, _viewedMonth.month - 1);
-    });
-  }
+  void _shift(int delta) =>
+      setState(() => _month = DateTime(_month.year, _month.month + delta));
 
-  void _nextMonth() {
-    setState(() {
-      _viewedMonth = DateTime(_viewedMonth.year, _viewedMonth.month + 1);
-    });
-  }
-
-  void _toggleDay(DateTime day) {
+  void _toggle(DateTime day) {
     final current = ref.read(selectedDayProvider);
-    ref.read(selectedDayProvider.notifier).state =
-        current == day ? null : day;
+    ref.read(selectedDayProvider.notifier).state = current == day ? null : day;
   }
 
   @override
   Widget build(BuildContext context) {
     final now = ref.watch(clockProvider)();
-    final today = startOfDay(now);
-    final workoutDays =
+    final today = DateTime(now.year, now.month, now.day);
+    final trained =
         ref.watch(workoutDaysProvider).valueOrNull ?? const <DateTime>{};
     final selected = ref.watch(selectedDayProvider);
+    final text = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
 
-    final firstOfMonth = _viewedMonth;
-    final daysInMonth =
-        DateTime(_viewedMonth.year, _viewedMonth.month + 1, 0).day;
-    final leadingBlanks = (firstOfMonth.weekday - DateTime.monday + 7) % 7;
-    final totalCells = leadingBlanks + daysInMonth;
-    final rows = (totalCells / 7).ceil();
-    final cellCount = rows * 7;
+    final daysInMonth = DateTime(_month.year, _month.month + 1, 0).day;
+    final leading = _month.weekday - 1;
+    final cells = ((leading + daysInMonth) / 7).ceil() * 7;
+    final trainedThisMonth = trained
+        .where((d) => d.year == _month.year && d.month == _month.month)
+        .length;
+    final isCurrentMonth =
+        _month.year == today.year && _month.month == today.month;
 
-    return Container(
-      margin: const EdgeInsets.fromLTRB(12, 12, 12, 4),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
-        color: scheme.surfaceContainerHigh,
-        border: Border.all(
-          color: scheme.outlineVariant.withValues(alpha: 0.3),
-        ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(8, 8, 8, 14),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(AppSpace.page, 8, AppSpace.page, 0),
+      child: AppCard(
+        padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
         child: Column(
           children: [
-            // ── Month navigation ──
             Row(
               children: [
-                IconButton(
-                  onPressed: _prevMonth,
-                  icon: const Icon(Icons.chevron_left_rounded),
-                  style: IconButton.styleFrom(
-                    foregroundColor: scheme.primary,
-                  ),
-                ),
+                const SizedBox(width: 4),
                 Expanded(
-                  child: Center(
-                    child: Text(
-                      '${_monthsEs[_viewedMonth.month - 1]} ${_viewedMonth.year}',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: -0.2,
-                          ),
-                    ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(monthYear(_month), style: text.titleMedium),
+                      Text(
+                        trainedThisMonth == 0
+                            ? 'Sin entrenamientos'
+                            : '$trainedThisMonth ${trainedThisMonth == 1 ? 'día entrenado' : 'días entrenados'}',
+                        style: text.labelMedium,
+                      ),
+                    ],
                   ),
                 ),
-                IconButton(
-                  onPressed: _nextMonth,
-                  icon: const Icon(Icons.chevron_right_rounded),
-                  style: IconButton.styleFrom(
-                    foregroundColor: scheme.primary,
-                  ),
+                _ArrowButton(
+                  icon: Icons.chevron_left_rounded,
+                  label: 'Mes anterior',
+                  onTap: () => _shift(-1),
+                ),
+                const SizedBox(width: 6),
+                _ArrowButton(
+                  icon: Icons.chevron_right_rounded,
+                  label: 'Mes siguiente',
+                  onTap: isCurrentMonth ? null : () => _shift(1),
                 ),
               ],
             ),
-
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                for (final l in weekdayInitials)
+                  Expanded(
+                    child: Center(
+                      child: Text(l,
+                          style: text.labelSmall
+                              ?.copyWith(color: AppColors.label3)),
+                    ),
+                  ),
+              ],
+            ),
             const SizedBox(height: 4),
-
-            // ── Weekday headers ──
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: Row(
+            for (var row = 0; row < cells ~/ 7; row++)
+              Row(
                 children: [
-                  for (final letter in _weekdayLetters)
+                  for (var col = 0; col < 7; col++)
                     Expanded(
-                      child: Center(
-                        child: Text(
-                          letter,
-                          style: Theme.of(context)
-                              .textTheme
-                              .labelSmall
-                              ?.copyWith(
-                                fontWeight: FontWeight.w700,
-                                color: scheme.onSurfaceVariant
-                                    .withValues(alpha: 0.5),
-                                letterSpacing: 0.5,
-                              ),
-                        ),
-                      ),
+                      child: Builder(builder: (context) {
+                        final dayNum = row * 7 + col - leading + 1;
+                        if (dayNum < 1 || dayNum > daysInMonth) {
+                          return const SizedBox(height: 40);
+                        }
+                        final day =
+                            DateTime(_month.year, _month.month, dayNum);
+                        return _DayCell(
+                          day: dayNum,
+                          trained: trained.contains(day),
+                          isToday: day == today,
+                          isFuture: day.isAfter(today),
+                          isSelected: selected == day,
+                          accent: scheme.primary,
+                          onAccent: scheme.onPrimary,
+                          onTap: () => _toggle(day),
+                        );
+                      }),
                     ),
                 ],
               ),
-            ),
-
-            const SizedBox(height: 6),
-
-            // ── Day grid ──
-            GridView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              padding: const EdgeInsets.symmetric(horizontal: 2),
-              itemCount: cellCount,
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 7,
-                mainAxisSpacing: 3,
-                crossAxisSpacing: 3,
-                childAspectRatio: 1.05,
-              ),
-              itemBuilder: (context, index) {
-                final dayNumber = index - leadingBlanks + 1;
-                if (dayNumber < 1 || dayNumber > daysInMonth) {
-                  return const SizedBox.shrink();
-                }
-                final date = DateTime(
-                  _viewedMonth.year,
-                  _viewedMonth.month,
-                  dayNumber,
-                );
-                return _DayCell(
-                  date: date,
-                  isToday: date == today,
-                  isSelected: selected == date,
-                  hasWorkout: workoutDays.contains(date),
-                  onTap: () => _toggleDay(date),
-                );
-              },
-            ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ArrowButton extends StatelessWidget {
+  const _ArrowButton({required this.icon, required this.label, this.onTap});
+
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: label,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          width: 32,
+          height: 32,
+          decoration: const BoxDecoration(
+            color: AppColors.fill4,
+            shape: BoxShape.circle,
+          ),
+          child: Icon(
+            icon,
+            size: 22,
+            color: onTap == null ? AppColors.label4 : AppColors.label,
+          ),
         ),
       ),
     );
@@ -188,71 +170,69 @@ class _HistoryCalendarState extends ConsumerState<HistoryCalendar> {
 
 class _DayCell extends StatelessWidget {
   const _DayCell({
-    required this.date,
+    required this.day,
+    required this.trained,
     required this.isToday,
+    required this.isFuture,
     required this.isSelected,
-    required this.hasWorkout,
+    required this.accent,
+    required this.onAccent,
     required this.onTap,
   });
 
-  final DateTime date;
+  final int day;
+  final bool trained;
   final bool isToday;
+  final bool isFuture;
   final bool isSelected;
-  final bool hasWorkout;
+  final Color accent;
+  final Color onAccent;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-
-    final bg = isSelected
-        ? scheme.primary
-        : (hasWorkout
-            ? scheme.primary.withValues(alpha: 0.15)
-            : Colors.transparent);
-    final fg = isSelected
-        ? scheme.onPrimary
-        : (isToday ? scheme.primary : null);
-
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeOut,
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(10),
-          border: isToday && !isSelected
-              ? Border.all(color: scheme.primary, width: 1.5)
-              : null,
-        ),
-        alignment: Alignment.center,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text(
-              '${date.day}',
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: fg,
-                    fontWeight: isSelected || isToday
-                        ? FontWeight.w700
-                        : FontWeight.normal,
-                  ),
-            ),
-            if (hasWorkout)
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: Container(
-                  width: 5,
-                  height: 5,
-                  decoration: BoxDecoration(
-                    color: isSelected ? scheme.onPrimary : scheme.primary,
-                    shape: BoxShape.circle,
-                  ),
+    final text = Theme.of(context).textTheme;
+    final Color fg = trained
+        ? onAccent
+        : isFuture
+            ? AppColors.label3
+            : AppColors.label;
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      label: '$day${trained ? ', entrenado' : ''}',
+      excludeSemantics: true,
+      onTap: isFuture ? null : onTap,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: isFuture ? null : onTap,
+        child: SizedBox(
+          height: 40,
+          child: Center(
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: trained ? accent : null,
+                border: isSelected
+                    ? Border.all(color: AppColors.yellow, width: 2)
+                    : isToday && !trained
+                        ? Border.all(color: AppColors.label2, width: 1.2)
+                        : null,
+              ),
+              alignment: Alignment.center,
+              child: Text(
+                '$day',
+                style: text.bodyMedium?.tabular.copyWith(
+                  color: fg,
+                  fontWeight:
+                      trained || isToday ? FontWeight.w600 : FontWeight.w400,
                 ),
               ),
-          ],
+            ),
+          ),
         ),
       ),
     );

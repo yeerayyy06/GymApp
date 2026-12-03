@@ -1,19 +1,26 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
+import '../../core/app_theme.dart';
 import '../../core/database/app_database.dart';
 import '../../core/domain/muscle_group.dart';
 import '../../core/providers/clock_provider.dart';
 import '../../core/providers/settings_providers.dart';
-import '../../core/utils/formatters.dart';
+import '../../core/router/app_router.dart';
+import '../../core/services/settings_service.dart';
 import '../../core/utils/one_rep_max.dart';
 import '../../core/utils/weight_format.dart';
+import '../../shared/date_labels.dart';
+import '../../shared/widgets/app_card.dart';
+import '../../shared/widgets/large_title_page.dart';
 import '../../shared/widgets/line_chart_card.dart';
+import '../../shared/widgets/liquid_glass.dart';
 import '../../shared/widgets/skeleton.dart';
 import '../exercises/widgets/exercise_video_sheet.dart';
 import 'data/history_models.dart';
 import 'providers/history_providers.dart';
-import 'widgets/pr_badge.dart';
+import 'widgets/pr_kinds.dart';
 
 class ExerciseHistoryScreen extends ConsumerWidget {
   const ExerciseHistoryScreen({super.key, required this.exerciseId});
@@ -22,456 +29,195 @@ class ExerciseHistoryScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final historyAsync = ref.watch(exerciseHistoryProvider(exerciseId));
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text(
-          'Historial de ejercicio',
-          style: TextStyle(fontWeight: FontWeight.w700, letterSpacing: -0.3),
-        ),
-        actions: [
-          historyAsync.when(
-            data: (h) => h == null
-                ? const SizedBox.shrink()
-                : IconButton(
-                    tooltip: 'Ver técnica',
-                    icon: const Icon(Icons.play_circle_outline_rounded),
-                    onPressed: () =>
-                        ExerciseVideoSheet.show(context, h.exercise.name),
-                  ),
-            loading: () => const SizedBox.shrink(),
-            error: (_, __) => const SizedBox.shrink(),
+    final async = ref.watch(exerciseHistoryProvider(exerciseId));
+    final history = async.valueOrNull;
+    final exercise = history?.exercise;
+    final muscles =
+        exercise?.primaryMuscles.map((m) => m.displayName).join(' · ');
+
+    return LargeTitlePage(
+      showBack: true,
+      title: exercise?.name ?? 'Ejercicio',
+      eyebrow: [
+        if (muscles != null && muscles.isNotEmpty) muscles,
+        if (exercise?.equipment != null) exercise!.equipment!,
+      ].join(' · '),
+      actions: [
+        if (exercise != null)
+          GlassIconButton(
+            icon: Icons.play_arrow_rounded,
+            label: 'Ver técnica',
+            onPressed: () => ExerciseVideoSheet.show(context, exercise.name),
+          ),
+      ],
+      slivers: async.when(
+        loading: () => const [
+          SliverPadding(
+            padding: EdgeInsets.symmetric(horizontal: AppSpace.page),
+            sliver: SliverToBoxAdapter(
+              child: Column(
+                children: [
+                  SizedBox(height: 8),
+                  SkeletonCard(height: 110),
+                  SizedBox(height: 10),
+                  SkeletonCard(height: 230),
+                ],
+              ),
+            ),
           ),
         ],
-      ),
-      body: historyAsync.when(
-        loading: () => const DetailSkeleton(),
-        error: (error, _) => Center(child: Text('Error: $error')),
-        data: (history) {
-          if (history == null) {
-            return const Center(child: Text('Ejercicio no encontrado'));
-          }
-          return _ExerciseHistoryBody(history: history);
-        },
+        error: (e, _) => [SliverToBoxAdapter(child: Text('Error: $e'))],
+        data: (h) => h == null
+            ? const [
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.all(32),
+                    child: Text('Este ejercicio ya no existe.'),
+                  ),
+                ),
+              ]
+            : _content(context, ref, h),
       ),
     );
   }
-}
 
-class _ExerciseHistoryBody extends ConsumerWidget {
-  const _ExerciseHistoryBody({required this.history});
+  List<Widget> _content(BuildContext context, WidgetRef ref, ExerciseHistory h) {
+    final unit = ref.watch(settingsProvider).weightUnit;
+    final text = Theme.of(context).textTheme;
+    final prs = h.prs;
+    final points = <ChartPoint>[];
+    for (final e in h.entries) {
+      final working = e.sets.where((s) => !s.isWarmup);
+      if (working.isEmpty) continue;
+      final best = working
+          .map((s) => estimatedOneRepMax(weightKg: s.weightKg, reps: s.reps))
+          .reduce((a, b) => a > b ? a : b);
+      points.add(ChartPoint(time: e.session.startedAt, value: unit.fromKg(best)));
+    }
 
-  final ExerciseHistory history;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final now = ref.watch(clockProvider)();
-    final exercise = history.exercise;
-    final muscles = exercise.primaryMuscles
-        .map((m) => m.displayName)
-        .join(', ');
-    final scheme = Theme.of(context).colorScheme;
-
-    return CustomScrollView(
-      slivers: [
-        // ── Exercise info header ──
-        SliverToBoxAdapter(
-          child: Container(
-            margin: const EdgeInsets.fromLTRB(12, 12, 12, 4),
-            padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(16),
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  scheme.primary.withValues(alpha: 0.1),
-                  scheme.tertiary.withValues(alpha: 0.05),
-                ],
-              ),
-              border: Border.all(
-                color: scheme.primary.withValues(alpha: 0.15),
-              ),
-            ),
+    return [
+      SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(AppSpace.page, 8, AppSpace.page, 0),
+          child: AppCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  exercise.name,
-                  style:
-                      Theme.of(context).textTheme.headlineSmall?.copyWith(
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: -0.5,
-                          ),
+                CardHeader(
+                  icon: Icons.emoji_events_rounded,
+                  title: 'Récords',
+                  color: AppColors.record,
+                  trailing: '${h.totalSets} series en total',
                 ),
-                if (muscles.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    muscles,
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
-                  ),
-                ],
-                if (exercise.equipment != null) ...[
-                  const SizedBox(height: 2),
-                  Row(
-                    children: [
-                      Icon(Icons.fitness_center,
-                          size: 13, color: scheme.onSurfaceVariant),
-                      const SizedBox(width: 4),
-                      Text(
-                        exercise.equipment!,
-                        style:
-                            Theme.of(context).textTheme.bodySmall?.copyWith(
-                                  color: scheme.onSurfaceVariant,
-                                ),
-                      ),
+                const SizedBox(height: 12),
+                if (prs == null)
+                  Text('Completa una serie para ver tus récords.',
+                      style: text.bodySmall)
+                else
+                  StatRow(
+                    stats: [
+                      StatItem('Peso máx.', formatWeight(prs.bestWeightKg, unit)),
+                      StatItem('1RM est.', formatWeight(prs.bestEst1RMKg, unit)),
+                      StatItem('Mejor serie',
+                          formatVolumeInUnit(prs.bestVolumeSetKg, unit)),
                     ],
                   ),
-                ],
               ],
             ),
           ),
         ),
-
-        // ── PRs card ──
-        SliverToBoxAdapter(
-          child: _PRsCard(prs: history.prs, totalSets: history.totalSets),
+      ),
+      SliverToBoxAdapter(
+        child: LineChartCard(
+          title: '1RM estimado',
+          icon: Icons.show_chart_rounded,
+          points: points,
+          unit: ' ${unit.label}',
+          daysWindow: 180,
+          emptyMessage: 'Entrena este ejercicio en dos sesiones para ver tu progreso.',
         ),
-
-        // ── Progression chart ──
-        SliverToBoxAdapter(
-          child: LineChartCard(
-            title: '1RM estimado',
-            icon: Icons.trending_up_rounded,
-            points: _build1RMPoints(history.entries),
-            unit: ' kg',
-            daysWindow: 180,
-            emptyMessage:
-                'Registra al menos 2 sesiones con series de trabajo para ver la evolución',
+      ),
+      if (h.entries.isNotEmpty) ...[
+        const SliverToBoxAdapter(child: SectionTitle('Sesiones')),
+        SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpace.page),
+          sliver: SliverList.separated(
+            itemCount: h.entries.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 10),
+            itemBuilder: (context, i) =>
+                _EntryCard(entry: h.entries[i], unit: unit),
           ),
         ),
-
-        // ── Session entries ──
-        if (history.entries.isEmpty)
-          const SliverFillRemaining(
-            hasScrollBody: false,
-            child: Padding(
-              padding: EdgeInsets.all(24),
-              child:
-                  Center(child: Text('Aún no has registrado este ejercicio')),
-            ),
-          )
-        else ...[
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-            sliver: SliverToBoxAdapter(
-              child: Text(
-                'Historial por sesión',
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 0.5,
-                    ),
-              ),
-            ),
-          ),
-          SliverList.builder(
-            itemCount: history.entries.length,
-            itemBuilder: (context, index) {
-              final entry = history.entries[index];
-              return _SessionEntry(
-                entry: entry,
-                prs: history.prs,
-                now: now,
-              );
-            },
-          ),
-        ],
-        const SliverPadding(padding: EdgeInsets.only(bottom: 16)),
       ],
-    );
+    ];
   }
 }
 
-List<ChartPoint> _build1RMPoints(List<ExerciseSessionEntry> entries) {
-  final points = <ChartPoint>[];
-  for (final entry in entries) {
-    double best = 0;
-    for (final set in entry.sets) {
-      if (set.isWarmup) continue;
-      final est =
-          estimatedOneRepMax(weightKg: set.weightKg, reps: set.reps);
-      if (est > best) best = est;
-    }
-    if (best > 0) {
-      points.add(ChartPoint(time: entry.session.startedAt, value: best));
-    }
-  }
-  return points;
-}
+class _EntryCard extends ConsumerWidget {
+  const _EntryCard({required this.entry, required this.unit});
 
-class _PRsCard extends ConsumerWidget {
-  const _PRsCard({required this.prs, required this.totalSets});
-
-  final ExercisePRs? prs;
-  final int totalSets;
+  final ExerciseSessionEntry entry;
+  final WeightUnit unit;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final scheme = Theme.of(context).colorScheme;
-    final unit = ref.watch(settingsProvider).weightUnit;
-
-    return Container(
-      margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(14),
-        color: scheme.surfaceContainerHigh,
-        border: Border.all(
-          color: scheme.outlineVariant.withValues(alpha: 0.3),
-        ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(18, 14, 18, 16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(Icons.emoji_events_rounded,
-                    size: 18, color: scheme.tertiary),
-                const SizedBox(width: 8),
-                Text(
-                  'Récords personales',
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            if (prs == null)
-              Text(
-                'Aún no hay récords. Registra una serie para empezar.',
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
-              )
-            else
-              Row(
-                children: [
-                  _PRStat(
-                    label: 'Peso máx',
-                    value: formatWeight(prs!.bestWeightKg, unit),
-                    color: scheme.primary,
-                  ),
-                  _PRStat(
-                    label: '1RM est.',
-                    value: formatWeight(prs!.bestEst1RMKg, unit),
-                    color: scheme.secondary,
-                  ),
-                  _PRStat(
-                    label: 'Vol. serie',
-                    value: formatVolumeInUnit(prs!.bestVolumeSetKg, unit),
-                    color: scheme.tertiary,
-                  ),
-                ],
-              ),
-            Padding(
-              padding: const EdgeInsets.only(top: 10),
-              child: Divider(
-                color: scheme.outlineVariant.withValues(alpha: 0.4),
-                height: 1,
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.only(top: 10),
-              child: Text(
-                'Total series registradas: $totalSets',
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _PRStat extends StatelessWidget {
-  const _PRStat({
-    required this.label,
-    required this.value,
-    required this.color,
-  });
-
-  final String label;
-  final String value;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Expanded(
+    final text = Theme.of(context).textTheme;
+    final now = ref.watch(clockProvider)();
+    final prs = ref.watch(prLabelsProvider);
+    var working = 0;
+    return AppCard(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
+      onTap: () => context.push(AppRoutes.historySession(entry.session.id)),
+      semanticLabel: 'Ver entrenamiento',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            value,
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w800,
-                  color: color,
-                  letterSpacing: -0.3,
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '${relativeDay(entry.session.startedAt, now)} · ${clock(entry.session.startedAt)}',
+                  style: text.titleSmall,
                 ),
+              ),
+              const Icon(Icons.chevron_right_rounded,
+                  size: 20, color: AppColors.label3),
+            ],
           ),
-          const SizedBox(height: 2),
-          Text(label, style: Theme.of(context).textTheme.bodySmall),
-        ],
-      ),
-    );
-  }
-}
-
-class _SessionEntry extends StatelessWidget {
-  const _SessionEntry({
-    required this.entry,
-    required this.prs,
-    required this.now,
-  });
-
-  final ExerciseSessionEntry entry;
-  final ExercisePRs? prs;
-  final DateTime now;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(14),
-        color: scheme.surfaceContainerHigh,
-        border: Border.all(
-          color: scheme.outlineVariant.withValues(alpha: 0.3),
-        ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Text(
-                  formatRelativeDate(entry.session.startedAt, now),
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  formatTime(entry.session.startedAt),
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            ..._buildSetRows(entry.sets, prs),
-          ],
-        ),
-      ),
-    );
-  }
-
-  List<Widget> _buildSetRows(List<LoggedSetRow> sets, ExercisePRs? prs) {
-    final rows = <Widget>[];
-    var workingCounter = 0;
-    for (final set in sets) {
-      final label = set.isWarmup ? null : (++workingCounter).toString();
-      rows.add(_ExerciseHistorySetRow(label: label, set: set, prs: prs));
-    }
-    return rows;
-  }
-}
-
-class _ExerciseHistorySetRow extends ConsumerWidget {
-  const _ExerciseHistorySetRow({
-    required this.label,
-    required this.set,
-    required this.prs,
-  });
-
-  final String? label;
-  final LoggedSetRow set;
-  final ExercisePRs? prs;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final scheme = Theme.of(context).colorScheme;
-    final unit = ref.watch(settingsProvider).weightUnit;
-    final est1RM = estimatedOneRepMax(weightKg: set.weightKg, reps: set.reps);
-    final isWeightPR = !set.isWarmup &&
-        prs != null &&
-        set.weightKg >= prs!.bestWeightKg - 0.001;
-    final is1RMPR = !set.isWarmup &&
-        prs != null &&
-        est1RM >= prs!.bestEst1RMKg - 0.001;
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 28,
-            child: label == null
-                ? Text(
-                    'W',
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          fontWeight: FontWeight.bold,
-                          color: scheme.tertiary,
-                        ),
-                  )
-                : Container(
-                    width: 22,
-                    height: 22,
-                    decoration: BoxDecoration(
-                      color: scheme.primary.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    alignment: Alignment.center,
+          const SizedBox(height: 6),
+          for (final LoggedSetRow s in entry.sets)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 3),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 30,
                     child: Text(
-                      label!,
-                      style:
-                          Theme.of(context).textTheme.labelSmall?.copyWith(
-                                fontWeight: FontWeight.w700,
-                                color: scheme.primary,
-                                fontSize: 10,
-                              ),
+                      s.isWarmup ? 'C' : '${++working}',
+                      style: text.bodyMedium?.tabular.copyWith(
+                        color: s.isWarmup ? AppColors.orange : AppColors.label2,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              '${formatWeight(set.weightKg, unit)}  ×  ${set.reps}'
-              '${set.rpe == null ? '' : '  ·  RPE ${set.rpe}'}',
-              style: Theme.of(context).textTheme.bodyMedium,
-            ),
-          ),
-          if (is1RMPR)
-            const Padding(
-              padding: EdgeInsets.only(left: 4),
-              child: PRBadge(label: '1RM'),
-            )
-          else if (isWeightPR)
-            const Padding(
-              padding: EdgeInsets.only(left: 4),
-              child: PRBadge(label: 'PESO'),
+                  Expanded(
+                    child: Text(
+                      '${formatWeight(s.weightKg, unit)} × ${s.reps}',
+                      style: text.bodyLarge?.tabular,
+                    ),
+                  ),
+                  if ((prs[s.id] ?? const {}).isNotEmpty)
+                    const Tag('Récord',
+                        color: AppColors.record, icon: Icons.emoji_events_rounded)
+                  else if (!s.isWarmup)
+                    Text(
+                      formatWeight(
+                          estimatedOneRepMax(weightKg: s.weightKg, reps: s.reps),
+                          unit),
+                      style: text.labelMedium?.tabular,
+                    ),
+                ],
+              ),
             ),
         ],
       ),

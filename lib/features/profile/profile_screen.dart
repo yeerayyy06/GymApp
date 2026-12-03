@@ -2,64 +2,82 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/app_theme.dart';
 import '../../core/database/app_database.dart';
 import '../../core/providers/clock_provider.dart';
 import '../../core/providers/settings_providers.dart';
 import '../../core/services/settings_service.dart';
-import '../../core/utils/formatters.dart';
 import '../../core/utils/weight_format.dart';
-import '../../shared/widgets/app_logo.dart';
+import '../../shared/date_labels.dart';
+import '../../shared/widgets/app_card.dart';
+import '../../shared/widgets/large_title_page.dart';
 import '../../shared/widgets/line_chart_card.dart';
+import '../../shared/widgets/liquid_glass.dart';
 import '../history/providers/history_providers.dart';
 import 'providers/profile_providers.dart';
 import 'widgets/activity_heatmap_card.dart';
 import 'widgets/bodyweight_form_dialog.dart';
 import 'widgets/muscle_donut_card.dart';
 import 'widgets/muscle_volume_card.dart';
-import 'widgets/streak_card.dart';
+import 'widgets/weekly_volume_chart.dart';
+
+Future<void> _addWeight(BuildContext context, WidgetRef ref) async {
+  final result = await BodyweightFormDialog.show(context);
+  if (result == null) return;
+  await ref.read(profileRepositoryProvider).addEntry(
+        weightKg: result.weightKg,
+        measuredAt: result.measuredAt,
+      );
+}
 
 class ProfileScreen extends ConsumerWidget {
   const ProfileScreen({super.key});
 
-  Future<void> _addEntry(BuildContext context, WidgetRef ref) async {
-    final result = await BodyweightFormDialog.show(context);
-    if (result == null) return;
-    await ref.read(profileRepositoryProvider).addEntry(
-          weightKg: result.weightKg,
-          measuredAt: result.measuredAt,
-        );
-  }
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final entriesAsync = ref.watch(bodyweightEntriesProvider);
-    return Scaffold(
-      appBar: AppBar(
-        title: const AppBarTitle(label: 'Perfil'),
-        actions: [
-          IconButton(
-            tooltip: 'Ajustes',
-            icon: const Icon(Icons.settings_outlined),
-            onPressed: () => context.push('/profile/settings'),
+    final entries =
+        ref.watch(bodyweightEntriesProvider).valueOrNull ?? const [];
+    final unit = ref.watch(settingsProvider).weightUnit;
+
+    return LargeTitlePage(
+      title: 'Perfil',
+      actions: [
+        GlassIconButton(
+          icon: Icons.settings_rounded,
+          label: 'Ajustes',
+          onPressed: () => context.push('/profile/settings'),
+        ),
+      ],
+      slivers: [
+        const SliverToBoxAdapter(child: _BackupReminder()),
+        SliverToBoxAdapter(child: _Highlights(entries: entries)),
+        SliverToBoxAdapter(
+          child: LineChartCard(
+            title: 'Peso corporal',
+            icon: Icons.monitor_weight_rounded,
+            color: AppColors.purple,
+            points: [
+              for (final e in entries)
+                ChartPoint(time: e.measuredAt, value: unit.fromKg(e.weightKg)),
+            ],
+            unit: ' ${unit.label}',
+            daysWindow: 90,
+            emptyMessage: 'Registra tu peso dos veces para ver la tendencia.',
           ),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _addEntry(context, ref),
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('Registrar peso'),
-      ),
-      body: entriesAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (error, _) => Center(child: Text('Error: $error')),
-        data: (entries) => _ProfileBody(entries: entries),
-      ),
+        ),
+        const SliverToBoxAdapter(child: WeeklyVolumeChart()),
+        const SliverToBoxAdapter(child: ActivityHeatmapCard()),
+        const SliverToBoxAdapter(child: MuscleVolumeCard()),
+        const SliverToBoxAdapter(child: MuscleDonutCard()),
+        SliverToBoxAdapter(child: _WeightLog(entries: entries)),
+      ],
     );
   }
 }
 
-class _ProfileBody extends ConsumerWidget {
-  const _ProfileBody({required this.entries});
+/// Resumen de 2×2 tarjetas (como "Destacados" en Salud).
+class _Highlights extends ConsumerWidget {
+  const _Highlights({required this.entries});
 
   final List<BodyweightEntryRow> entries;
 
@@ -67,226 +85,159 @@ class _ProfileBody extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final now = ref.watch(clockProvider)();
     final unit = ref.watch(settingsProvider).weightUnit;
-    final scheme = Theme.of(context).colorScheme;
+    final sums = ref.watch(sessionSummariesProvider).valueOrNull ?? const [];
+    final stats = ref.watch(historyStatsProvider).valueOrNull;
     final latest = entries.isEmpty ? null : entries.first;
-    final previous = entries.length >= 2 ? entries[1] : null;
-    final delta =
-        latest != null && previous != null ? latest.weightKg - previous.weightKg : null;
+    final previous = entries.length > 1 ? entries[1] : null;
+    final streak = ref.watch(currentWeekStreakProvider).valueOrNull ?? 0;
+    final trainedThisWeek =
+        sums.any((s) => !s.session.startedAt.isBefore(mondayOf(now)));
 
-    final chartPoints = entries
-        .map((e) => ChartPoint(time: e.measuredAt, value: e.weightKg))
-        .toList(growable: false);
+    String weightCaption() {
+      if (latest == null) return 'Sin registros';
+      if (previous == null) return relativeDay(latest.measuredAt, now);
+      final d = latest.weightKg - previous.weightKg;
+      if (d.abs() < 0.05) return 'Igual que el anterior';
+      return '${d > 0 ? '+' : '−'}${formatWeight(d.abs(), unit)} vs. anterior';
+    }
 
-    return RefreshIndicator(
-      onRefresh: () async {
-        ref.invalidate(bodyweightEntriesProvider);
-        ref.invalidate(sessionSummariesProvider);
-        ref.invalidate(volumeByMuscleProvider);
-        await Future.delayed(const Duration(milliseconds: 500));
-      },
-      child: ListView(
-      physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.only(bottom: 96),
-      children: [
-        _BodyweightHeader(latest: latest, delta: delta, now: now, unit: unit),
-        const StreakCard(),
-        const _TrainingSummaryCard(),
-        const ActivityHeatmapCard(),
-        const MuscleDonutCard(),
-        const MuscleVolumeCard(),
-        LineChartCard(
-          title: 'Evolución del peso',
-          icon: Icons.show_chart_rounded,
-          points: chartPoints,
-          unit: ' kg',
-          daysWindow: 90,
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 18, 16, 8),
-          child: Text(
-            'Historial de peso',
-            style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 0.8,
+    final volume = stats == null
+        ? ('—', '')
+        : _split(formatVolumeInUnit(stats.totalVolumeKg, unit));
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(AppSpace.page, 8, AppSpace.page, 0),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: _HighlightTile(
+                  icon: Icons.monitor_weight_rounded,
+                  title: 'Peso',
+                  color: AppColors.purple,
+                  value: latest == null
+                      ? '—'
+                      : formatWeight(latest.weightKg, unit, includeUnit: false),
+                  unit: latest == null ? null : unit.label,
+                  caption: weightCaption(),
+                  onTap: () => _addWeight(context, ref),
+                  trailingIcon: Icons.add_rounded,
+                  semantic: 'Registrar peso',
                 ),
-          ),
-        ),
-        if (entries.isEmpty)
-          Padding(
-            padding: const EdgeInsets.all(24),
-            child: Center(
-              child: Column(
-                children: [
-                  Icon(
-                    Icons.monitor_weight_outlined,
-                    size: 40,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Aún no hay registros de peso',
-                    style: TextStyle(color: scheme.onSurfaceVariant),
-                  ),
-                ],
               ),
-            ),
-          )
-        else
-          ...entries.map(
-            (entry) => _BodyweightTile(entry: entry, now: now, unit: unit),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _HighlightTile(
+                  icon: Icons.local_fire_department_rounded,
+                  title: 'Racha',
+                  color: AppColors.orange,
+                  value: '$streak',
+                  unit: streak == 1 ? 'semana' : 'semanas',
+                  caption: trainedThisWeek
+                      ? 'Esta semana ya cuenta'
+                      : 'Entrena esta semana para seguir',
+                ),
+              ),
+            ],
           ),
-      ],
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: _HighlightTile(
+                  icon: Icons.fitness_center_rounded,
+                  title: 'Entrenos',
+                  color: AppColors.green,
+                  value: '${stats?.totalSessions ?? 0}',
+                  caption: '${stats?.sessionsThisMonth ?? 0} este mes',
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _HighlightTile(
+                  icon: Icons.stacked_bar_chart_rounded,
+                  title: 'Volumen',
+                  color: AppColors.blue,
+                  value: volume.$1,
+                  unit: volume.$2,
+                  caption: '${stats?.totalSets ?? 0} series en total',
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
+
+  static (String, String) _split(String formatted) {
+    final i = formatted.lastIndexOf(' ');
+    if (i < 0) return (formatted, '');
+    return (formatted.substring(0, i), formatted.substring(i + 1));
+  }
 }
 
-class _BodyweightHeader extends StatelessWidget {
-  const _BodyweightHeader({
-    required this.latest,
-    required this.delta,
-    required this.now,
-    required this.unit,
+class _HighlightTile extends StatelessWidget {
+  const _HighlightTile({
+    required this.icon,
+    required this.title,
+    required this.color,
+    required this.value,
+    required this.caption,
+    this.unit,
+    this.onTap,
+    this.trailingIcon,
+    this.semantic,
   });
 
-  final BodyweightEntryRow? latest;
-  final double? delta;
-  final DateTime now;
-  final WeightUnit unit;
+  final IconData icon;
+  final String title;
+  final Color color;
+  final String value;
+  final String? unit;
+  final String caption;
+  final VoidCallback? onTap;
+  final IconData? trailingIcon;
+  final String? semantic;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Container(
-      margin: const EdgeInsets.fromLTRB(12, 12, 12, 4),
-      padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            scheme.primary.withValues(alpha: 0.12),
-            scheme.tertiary.withValues(alpha: 0.06),
-          ],
-        ),
-        border: Border.all(
-          color: scheme.primary.withValues(alpha: 0.15),
-        ),
-      ),
+    final text = Theme.of(context).textTheme;
+    return AppCard(
+      padding: const EdgeInsets.fromLTRB(14, 12, 12, 14),
+      onTap: onTap,
+      semanticLabel: semantic,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(
-                Icons.monitor_weight_rounded,
-                size: 18,
-                color: scheme.primary,
+              Icon(icon, size: 16, color: color),
+              const SizedBox(width: 5),
+              Expanded(
+                child: Text(title, style: text.titleSmall?.copyWith(color: color)),
               ),
-              const SizedBox(width: 8),
-              Text(
-                'Peso corporal',
-                style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0.3,
-                      color: scheme.onSurfaceVariant,
-                    ),
-              ),
+              if (trailingIcon != null)
+                Container(
+                  width: 26,
+                  height: 26,
+                  decoration: const BoxDecoration(
+                    color: AppColors.fill3,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(trailingIcon, size: 17, color: AppColors.label),
+                ),
             ],
           ),
-          const SizedBox(height: 10),
-          if (latest == null)
-            Text(
-              'Sin registros',
-              style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                    fontWeight: FontWeight.w600,
-                  ),
-            )
-          else
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text(
-                  formatWeight(latest!.weightKg, unit),
-                  style:
-                      Theme.of(context).textTheme.displaySmall?.copyWith(
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: -1,
-                          ),
-                ),
-                const SizedBox(width: 12),
-                if (delta != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: _DeltaChip(delta: delta!, unit: unit),
-                  ),
-              ],
-            ),
-          const SizedBox(height: 4),
-          if (latest != null)
-            Text(
-              formatRelativeDate(latest!.measuredAt, now),
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _DeltaChip extends StatelessWidget {
-  const _DeltaChip({required this.delta, required this.unit});
-
-  final double delta;
-  final WeightUnit unit;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final isPositive = delta > 0;
-    final isZero = delta.abs() < 0.05;
-    final color = isZero
-        ? scheme.onSurfaceVariant
-        : (isPositive ? scheme.tertiary : scheme.primary);
-    final icon = isZero
-        ? Icons.remove_rounded
-        : (isPositive
-            ? Icons.arrow_upward_rounded
-            : Icons.arrow_downward_rounded);
-    final shownDelta = unit.fromKg(delta);
-    final text = isZero
-        ? '0 ${unit.label}'
-        : '${isPositive ? '+' : '−'}${shownDelta.abs().toStringAsFixed(1)} ${unit.label}';
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [
-            color.withValues(alpha: 0.18),
-            color.withValues(alpha: 0.1),
-          ],
-        ),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: color.withValues(alpha: 0.35)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 12, color: color),
-          const SizedBox(width: 2),
+          const SizedBox(height: 14),
+          MetricText(value: value, unit: unit, size: MetricSize.medium),
+          const SizedBox(height: 2),
           Text(
-            text,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              color: color,
-              letterSpacing: 0.3,
-            ),
+            caption,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: text.labelMedium,
           ),
         ],
       ),
@@ -294,126 +245,67 @@ class _DeltaChip extends StatelessWidget {
   }
 }
 
-class _TrainingSummaryCard extends ConsumerWidget {
-  const _TrainingSummaryCard();
+/// Últimos registros de peso; deslizar para borrar, tocar para editar.
+class _WeightLog extends ConsumerWidget {
+  const _WeightLog({required this.entries});
+
+  final List<BodyweightEntryRow> entries;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final statsAsync = ref.watch(historyStatsProvider);
-    final scheme = Theme.of(context).colorScheme;
-    return Container(
-      margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(14),
-        color: scheme.surfaceContainerHigh,
-        border: Border.all(
-          color: scheme.outlineVariant.withValues(alpha: 0.3),
+    final unit = ref.watch(settingsProvider).weightUnit;
+    final now = ref.watch(clockProvider)();
+    final text = Theme.of(context).textTheme;
+    final shown = entries.take(8).toList(growable: false);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SectionTitle(
+          'Registros de peso',
+          actionLabel: 'Añadir',
+          onAction: () => _addWeight(context, ref),
         ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(18, 14, 18, 16),
-        child: statsAsync.when(
-          loading: () => const SizedBox(
-            height: 60,
-            child: Center(child: CircularProgressIndicator()),
-          ),
-          error: (error, _) => Text('Error: $error'),
-          data: (stats) => Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Icon(
-                    Icons.fitness_center_rounded,
-                    size: 18,
-                    color: scheme.primary,
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Entrenamientos',
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0.3,
+        if (shown.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpace.page),
+            child: AppCard(
+              child: Text('Aún no has registrado tu peso.',
+                  style: text.bodySmall),
+            ),
+          )
+        else
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpace.page),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(AppRadii.card),
+              child: ColoredBox(
+                color: AppColors.surface1,
+                child: Column(
+                  children: [
+                    for (var i = 0; i < shown.length; i++) ...[
+                      if (i > 0)
+                        const Padding(
+                          padding: EdgeInsets.only(left: 16),
+                          child: Divider(),
                         ),
-                  ),
-                ],
+                      _WeightRow(entry: shown[i], unit: unit, now: now),
+                    ],
+                  ],
+                ),
               ),
-              const SizedBox(height: 14),
-              Row(
-                children: [
-                  _SummaryBlock(
-                    value: '${stats.totalSessions}',
-                    label: 'Sesiones',
-                    accent: scheme.primary,
-                  ),
-                  _SummaryBlock(
-                    value: '${stats.totalSets}',
-                    label: 'Series',
-                    accent: scheme.secondary,
-                  ),
-                  _SummaryBlock(
-                    value: formatVolume(stats.totalVolumeKg),
-                    label: 'Volumen',
-                    accent: scheme.tertiary,
-                  ),
-                ],
-              ),
-            ],
+            ),
           ),
-        ),
-      ),
+      ],
     );
   }
 }
 
-class _SummaryBlock extends StatelessWidget {
-  const _SummaryBlock({
-    required this.value,
-    required this.label,
-    required this.accent,
-  });
-
-  final String value;
-  final String label;
-  final Color accent;
-
-  @override
-  Widget build(BuildContext context) {
-    return Expanded(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            value,
-            style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.5,
-                  color: accent,
-                ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            label,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _BodyweightTile extends ConsumerWidget {
-  const _BodyweightTile({
-    required this.entry,
-    required this.now,
-    required this.unit,
-  });
+class _WeightRow extends ConsumerWidget {
+  const _WeightRow({required this.entry, required this.unit, required this.now});
 
   final BodyweightEntryRow entry;
-  final DateTime now;
   final WeightUnit unit;
+  final DateTime now;
 
   Future<void> _edit(BuildContext context, WidgetRef ref) async {
     final result = await BodyweightFormDialog.show(
@@ -430,76 +322,89 @@ class _BodyweightTile extends ConsumerWidget {
         );
   }
 
-  Future<void> _delete(WidgetRef ref) async {
-    await ref.read(profileRepositoryProvider).deleteEntry(entry.id);
-  }
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
     return Dismissible(
       key: ValueKey(entry.id),
       direction: DismissDirection.endToStart,
       background: Container(
-        margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-        decoration: BoxDecoration(
-          color: scheme.errorContainer,
-          borderRadius: BorderRadius.circular(12),
-        ),
+        color: AppColors.red,
         alignment: Alignment.centerRight,
-        padding: const EdgeInsets.symmetric(horizontal: 24),
-        child: Icon(Icons.delete_rounded, color: scheme.onErrorContainer),
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        child: const Icon(Icons.delete_rounded, color: Colors.white),
       ),
-      onDismissed: (_) => _delete(ref),
-      child: Container(
-        margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(12),
-          color: scheme.surfaceContainerHigh,
-          border: Border.all(
-            color: scheme.outlineVariant.withValues(alpha: 0.3),
+      onDismissed: (_) =>
+          ref.read(profileRepositoryProvider).deleteEntry(entry.id),
+      child: InkWell(
+        onTap: () => _edit(context, ref),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  formatWeight(entry.weightKg, unit),
+                  style: text.bodyLarge?.tabular,
+                ),
+              ),
+              Text(relativeDay(entry.measuredAt, now), style: text.bodyMedium?.copyWith(color: AppColors.label2)),
+              const SizedBox(width: 4),
+              const Icon(Icons.chevron_right_rounded,
+                  size: 20, color: AppColors.label3),
+            ],
           ),
         ),
-        child: Material(
-          color: Colors.transparent,
-          borderRadius: BorderRadius.circular(12),
-          child: InkWell(
-            onTap: () => _edit(context, ref),
-            borderRadius: BorderRadius.circular(12),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
-              child: Row(
+      ),
+    );
+  }
+}
+
+/// Aviso para guardar una copia: los datos solo viven en este iPhone.
+class _BackupReminder extends ConsumerWidget {
+  const _BackupReminder();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final last = ref.watch(settingsProvider.select((s) => s.lastBackupAt));
+    final sessions = ref.watch(historyStatsProvider).valueOrNull?.totalSessions ?? 0;
+    final now = ref.watch(clockProvider)();
+    final stale = last == null || now.difference(last).inDays >= 14;
+    if (!stale || sessions < 3) return const SizedBox.shrink();
+    final text = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(AppSpace.page, 8, AppSpace.page, 2),
+      child: AppCard(
+        onTap: () => context.push('/profile/settings'),
+        semanticLabel: 'Hacer copia de seguridad',
+        child: Row(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: AppColors.blue.withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Icon(Icons.cloud_upload_rounded, color: AppColors.blue, size: 22),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          formatWeight(entry.weightKg, unit),
-                          style: Theme.of(context)
-                              .textTheme
-                              .titleMedium
-                              ?.copyWith(fontWeight: FontWeight.w700),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          formatRelativeDate(entry.measuredAt, now),
-                          style:
-                              Theme.of(context).textTheme.bodySmall?.copyWith(
-                                    color: scheme.onSurfaceVariant,
-                                  ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Icon(
-                    Icons.chevron_right_rounded,
-                    color: scheme.onSurfaceVariant.withValues(alpha: 0.5),
+                  Text('Haz una copia de seguridad', style: text.titleSmall),
+                  Text(
+                    last == null
+                        ? 'Tus $sessions entrenamientos solo están en este dispositivo.'
+                        : 'La última copia es de hace ${now.difference(last).inDays} días.',
+                    style: text.bodySmall,
                   ),
                 ],
               ),
             ),
-          ),
+            const Icon(Icons.chevron_right_rounded, color: AppColors.label3),
+          ],
         ),
       ),
     );
