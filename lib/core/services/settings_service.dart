@@ -58,6 +58,7 @@ class SettingsState {
     this.restNotificationsEnabled = false,
     this.accentColor = AccentColor.indigo,
     this.appearanceMode = AppearanceMode.mono,
+    this.lastBackupAt,
   });
 
   final int defaultRestSeconds;
@@ -67,6 +68,10 @@ class SettingsState {
   final bool restNotificationsEnabled;
   final AccentColor accentColor;
   final AppearanceMode appearanceMode;
+
+  /// Última vez que se exportó una copia de seguridad (pref
+  /// `backup.lastExportAt`), o null si nunca. Hora local.
+  final DateTime? lastBackupAt;
 
   int restSecondsFor(String? exerciseId) {
     if (exerciseId == null) return defaultRestSeconds;
@@ -84,6 +89,7 @@ class SettingsState {
     bool? restNotificationsEnabled,
     AccentColor? accentColor,
     AppearanceMode? appearanceMode,
+    DateTime? lastBackupAt,
   }) {
     return SettingsState(
       defaultRestSeconds: defaultRestSeconds ?? this.defaultRestSeconds,
@@ -95,6 +101,7 @@ class SettingsState {
           restNotificationsEnabled ?? this.restNotificationsEnabled,
       accentColor: accentColor ?? this.accentColor,
       appearanceMode: appearanceMode ?? this.appearanceMode,
+      lastBackupAt: lastBackupAt ?? this.lastBackupAt,
     );
   }
 }
@@ -111,6 +118,11 @@ class SettingsService {
   static const _restNotifyKey = 'settings.restNotificationsEnabled';
   static const _accentKey = 'settings.accentColor';
   static const _appearanceKey = 'settings.appearanceMode';
+
+  /// Fecha (ISO-8601 UTC) de la última copia de seguridad exportada. Vive
+  /// fuera de `settings.*` a propósito: es un dato de este dispositivo y no
+  /// viaja dentro de las copias.
+  static const lastBackupKey = 'backup.lastExportAt';
 
   SettingsState load() {
     final defaultRest = _prefs.getInt(_defaultRestKey) ?? 90;
@@ -148,7 +160,18 @@ class SettingsService {
       restNotificationsEnabled: _prefs.getBool(_restNotifyKey) ?? false,
       accentColor: accent,
       appearanceMode: appearance,
+      lastBackupAt: _loadLastBackupAt(),
     );
+  }
+
+  DateTime? _loadLastBackupAt() {
+    final raw = _prefs.getString(lastBackupKey);
+    if (raw == null) return null;
+    return DateTime.tryParse(raw)?.toLocal();
+  }
+
+  Future<void> saveLastBackupAt(DateTime at) async {
+    await _prefs.setString(lastBackupKey, at.toUtc().toIso8601String());
   }
 
   Future<void> saveAccentColor(AccentColor accent) async {

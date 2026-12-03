@@ -50,6 +50,8 @@ class HealthNotifier extends StateNotifier<HealthData> {
 
 final healthProvider =
     StateNotifierProvider<HealthNotifier, HealthData>((ref) {
+  // Recarga desde SharedPreferences tras restaurar una copia o borrar datos.
+  ref.watch(preferencesRevisionProvider);
   return HealthNotifier(ref.watch(healthServiceProvider));
 });
 

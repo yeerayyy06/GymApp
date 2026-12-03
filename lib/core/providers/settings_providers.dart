@@ -14,14 +14,22 @@ final sharedPreferencesProvider = Provider<SharedPreferences>((ref) {
   );
 });
 
+/// Se incrementa cuando las preferencias cambian en bloque por debajo de los
+/// notifiers (restaurar una copia, borrar todos los datos). [settingsProvider]
+/// y `healthProvider` lo observan y se recargan desde SharedPreferences.
+final preferencesRevisionProvider = StateProvider<int>((ref) => 0);
+
 final settingsServiceProvider = Provider<SettingsService>((ref) {
   return SettingsService(ref.watch(sharedPreferencesProvider));
 });
 
 class SettingsNotifier extends StateNotifier<SettingsState> {
-  SettingsNotifier(this._service) : super(_service.load());
+  SettingsNotifier(this._service, {Clock? clock})
+      : _clock = clock ?? DateTime.now,
+        super(_service.load());
 
   final SettingsService _service;
+  final Clock _clock;
 
   Future<void> setDefaultRestSeconds(int seconds) async {
     state = state.copyWith(defaultRestSeconds: seconds);
@@ -66,11 +74,24 @@ class SettingsNotifier extends StateNotifier<SettingsState> {
     state = state.copyWith(appearanceMode: mode);
     await _service.saveAppearanceMode(mode);
   }
+
+  /// Registra que se acaba de exportar (y guardar) una copia de seguridad:
+  /// actualiza [SettingsState.lastBackupAt] y la pref `backup.lastExportAt`.
+  /// Llamar DESPUÉS de que `saveTextFile` haya terminado bien.
+  Future<void> recordBackupExported([DateTime? at]) async {
+    final when = at ?? _clock();
+    state = state.copyWith(lastBackupAt: when);
+    await _service.saveLastBackupAt(when);
+  }
 }
 
 final settingsProvider =
     StateNotifierProvider<SettingsNotifier, SettingsState>((ref) {
-  return SettingsNotifier(ref.watch(settingsServiceProvider));
+  ref.watch(preferencesRevisionProvider);
+  return SettingsNotifier(
+    ref.watch(settingsServiceProvider),
+    clock: ref.watch(clockProvider),
+  );
 });
 
 final demoDataServiceProvider = Provider<DemoDataService>((ref) {
@@ -78,6 +99,7 @@ final demoDataServiceProvider = Provider<DemoDataService>((ref) {
     db: ref.watch(databaseProvider),
     clock: ref.watch(clockProvider),
     idGenerator: ref.watch(idGeneratorProvider),
+    prefs: ref.watch(sharedPreferencesProvider),
   );
 });
 

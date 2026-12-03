@@ -1,10 +1,7 @@
-import 'dart:convert';
-import 'dart:typed_data';
-
 import 'package:drift/drift.dart';
-import 'package:file_saver/file_saver.dart';
 
 import '../database/app_database.dart';
+import 'file_io.dart';
 
 class CsvExportService {
   CsvExportService(this._db);
@@ -12,8 +9,22 @@ class CsvExportService {
   final AppDatabase _db;
 
   /// Exporta todas las sesiones (no borradas) con sus ejercicios y
-  /// series a un CSV plano. Cada fila = un set.
+  /// series COMPLETADAS a un CSV plano y lo descarga. Cada fila = un set.
+  /// Las series borrador de la sesión activa no se exportan. Devuelve el
+  /// número de series exportadas.
   Future<int> exportSessions() async {
+    final result = await buildSessionsCsv();
+    await saveTextFile(
+      fileName: 'gym_tracker_${_stamp()}.csv',
+      content: result.csv,
+      mimeType: 'text/csv',
+    );
+    return result.rowCount;
+  }
+
+  /// CSV de [exportSessions] sin guardarlo (cabecera + una fila por serie
+  /// completada).
+  Future<({String csv, int rowCount})> buildSessionsCsv() async {
     final query = _db.select(_db.workoutSessions).join([
       innerJoin(
         _db.loggedExercises,
@@ -32,7 +43,8 @@ class CsvExportService {
       ..where(
         _db.workoutSessions.deletedAt.isNull() &
             _db.loggedExercises.deletedAt.isNull() &
-            _db.loggedSets.deletedAt.isNull(),
+            _db.loggedSets.deletedAt.isNull() &
+            _db.loggedSets.isCompleted.equals(true),
       )
       ..orderBy([
         OrderingTerm.asc(_db.workoutSessions.startedAt),
@@ -66,22 +78,10 @@ class CsvExportService {
         _csv(session.notes ?? ''),
       ].join(','));
     }
-
-    final stamp = DateTime.now()
-        .toIso8601String()
-        .replaceAll(':', '-')
-        .substring(0, 19);
-    await FileSaver.instance.saveFile(
-      name: 'gym_tracker_$stamp',
-      bytes: Uint8List.fromList(utf8.encode(buf.toString())),
-      ext: 'csv',
-      mimeType: MimeType.csv,
-    );
-
-    return rows.length;
+    return (csv: buf.toString(), rowCount: rows.length);
   }
 
-  /// Exporta el historial de peso corporal a CSV.
+  /// Exporta el historial de peso corporal a CSV y lo descarga.
   Future<int> exportBodyweight() async {
     final rows = await (_db.select(_db.bodyweightEntries)
           ..where((t) => t.deletedAt.isNull())
@@ -98,18 +98,18 @@ class CsvExportService {
       ].join(','));
     }
 
-    final stamp = DateTime.now()
-        .toIso8601String()
-        .replaceAll(':', '-')
-        .substring(0, 19);
-    await FileSaver.instance.saveFile(
-      name: 'gym_tracker_bodyweight_$stamp',
-      bytes: Uint8List.fromList(utf8.encode(buf.toString())),
-      ext: 'csv',
-      mimeType: MimeType.csv,
+    await saveTextFile(
+      fileName: 'gym_tracker_bodyweight_${_stamp()}.csv',
+      content: buf.toString(),
+      mimeType: 'text/csv',
     );
     return rows.length;
   }
+
+  String _stamp() => DateTime.now()
+      .toIso8601String()
+      .replaceAll(':', '-')
+      .substring(0, 19);
 
   String _csv(String value) {
     // Escapa comillas dobles + envuelve si lleva coma o salto de línea
