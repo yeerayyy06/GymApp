@@ -26,11 +26,26 @@ jobs:
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
+          flutter-version: 3.50.1
           channel: stable
           cache: true
 
       - name: Install dependencies
         run: flutter pub get
+
+      # Errores y warnings rompen el job; los infos no.
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos
+
+      # Los tests usan SQLite nativo (drift NativeDatabase.memory), que carga
+      # libsqlite3.so: ese symlink lo instala libsqlite3-dev.
+      - name: Install SQLite for tests
+        run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+
+      - name: Test
+        run: flutter test
+        env:
+          TZ: Europe/Madrid
 
       - name: Compile Drift web worker
         run: dart compile js -O4 -o web/drift_worker.js web/drift_worker.dart
