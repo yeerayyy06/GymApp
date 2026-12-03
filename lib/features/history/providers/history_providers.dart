@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/database/app_database.dart';
 import '../../../core/domain/muscle_group.dart';
+import '../../../core/domain/streak.dart';
 import '../../../core/providers/clock_provider.dart';
 import '../../../core/providers/database_provider.dart';
 import '../../../core/utils/formatters.dart';
@@ -114,7 +115,7 @@ final weeklyVolumeProvider =
   return asyncSums.whenData((sums) {
     final thisWeekStart = startOfWeek(now);
     final weeks = List.generate(8, (i) {
-      return thisWeekStart.subtract(Duration(days: 7 * (7 - i)));
+      return addDays(thisWeekStart, -7 * (7 - i));
     });
     final byWeek = <DateTime, double>{};
     for (final s in sums) {
@@ -127,25 +128,41 @@ final weeklyVolumeProvider =
   });
 });
 
-/// Racha actual: días consecutivos con entrenamiento desde hoy hacia
-/// atrás (si hoy no hay sesión, mira a partir de ayer para no romper
-/// la racha de buena mañana).
+/// Racha actual en DÍAS: días de calendario consecutivos con alguna sesión
+/// terminada, desde hoy hacia atrás (si hoy no hay sesión, mira a partir de
+/// ayer para no romper la racha de buena mañana). Cuenta también las
+/// sesiones sin peso (dominadas a 0 kg, etc.).
 final currentStreakProvider = Provider<AsyncValue<int>>((ref) {
-  final asyncByDay = ref.watch(dailyVolumeProvider);
+  final asyncSums = ref.watch(sessionSummariesProvider);
   final clock = ref.watch(clockProvider);
-  return asyncByDay.whenData((byDay) {
-    final today = startOfDay(clock());
-    var streak = 0;
-    var cursor = today;
-    if (!byDay.containsKey(today)) {
-      cursor = today.subtract(const Duration(days: 1));
-    }
-    while ((byDay[cursor] ?? 0) > 0) {
-      streak++;
-      cursor = cursor.subtract(const Duration(days: 1));
-    }
-    return streak;
-  });
+  return asyncSums.whenData(
+    (sums) => dayStreak(sums.map((s) => s.session.startedAt), clock()),
+  );
+});
+
+/// Racha actual en SEMANAS: semanas lunes–domingo consecutivas con al menos
+/// una sesión terminada. Cuenta desde la semana actual si ya tiene sesión;
+/// si no, desde la semana pasada (entrenar 4 días/semana mantiene la racha).
+final currentWeekStreakProvider = Provider<AsyncValue<int>>((ref) {
+  final asyncSums = ref.watch(sessionSummariesProvider);
+  final clock = ref.watch(clockProvider);
+  return asyncSums.whenData(
+    (sums) => weekStreak(sums.map((s) => s.session.startedAt), clock()),
+  );
+});
+
+/// Días de la semana actual (lunes–domingo) con alguna sesión terminada,
+/// como números de [DateTime.weekday] (1 = lunes … 7 = domingo).
+final trainedWeekdaysThisWeekProvider =
+    Provider<AsyncValue<Set<int>>>((ref) {
+  final asyncSums = ref.watch(sessionSummariesProvider);
+  final clock = ref.watch(clockProvider);
+  return asyncSums.whenData(
+    (sums) => trainedWeekdaysInWeek(
+      sums.map((s) => s.session.startedAt),
+      clock(),
+    ),
+  );
 });
 
 final muscleVolumeWindowProvider = StateProvider<int>((_) => 7);
@@ -163,10 +180,11 @@ typedef PreviousExerciseResult = ({
   List<LoggedSetRow> sets,
 })?;
 
+/// Series COMPLETADAS de la última sesión terminada con ese ejercicio.
 final previousExerciseSetsProvider = FutureProvider.family<
     PreviousExerciseResult,
     ({String exerciseId, String? excludingSessionId})>((ref, args) {
-  return ref.read(historyRepositoryProvider).getPreviousExerciseSets(
+  return ref.watch(historyRepositoryProvider).getPreviousExerciseSets(
         exerciseId: args.exerciseId,
         excludingSessionId: args.excludingSessionId,
       );
