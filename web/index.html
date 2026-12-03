@@ -5,14 +5,17 @@
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="Gym Tracker — registro de entrenamientos">
+  <!-- viewport-fit=cover: la app se dibuja bajo la barra de estado y el
+       indicador de inicio; Flutter recibe las áreas seguras de iOS. -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="Gym Tracker — registro de entrenamientos, récords y salud">
   <meta name="theme-color" content="#000000">
 
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Gym Tracker">
-  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 
   <link rel="icon" type="image/png" href="favicon.png"/>
   <link rel="manifest" href="manifest.json">
@@ -20,98 +23,61 @@
   <title>Gym Tracker</title>
 
   <style>
-    :root {
-      --bg: #000000;
-      --primary: #6366F1;
-      --tertiary: #F472B6;
-      --text: #E9E9EE;
-      --muted: #74747D;
-    }
     html, body {
       margin: 0;
       padding: 0;
-      background-color: var(--bg);
+      background-color: #000;
       height: 100%;
       width: 100%;
       overscroll-behavior: none;
       -webkit-tap-highlight-color: transparent;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
     }
     #splash {
       position: fixed;
       inset: 0;
       z-index: 999;
-      background-color: var(--bg);
+      background: #000;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      transition: opacity 360ms ease-out;
+      transition: opacity 320ms ease-out;
     }
     #splash.fade-out {
       opacity: 0;
       pointer-events: none;
     }
-    .logo-wrap {
-      position: relative;
-      width: 96px;
-      height: 96px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
+    #splash svg {
+      width: 84px;
+      height: 84px;
+      border-radius: 20px;
+      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
+      animation: breathe 2.4s ease-in-out infinite;
     }
-    /* Anillos concéntricos pulsantes */
-    .ring {
-      position: absolute;
-      border-radius: 999px;
-      border: 1px solid rgba(99, 102, 241, 0.2);
-      animation: pulse 2.2s ease-out infinite;
-    }
-    .ring-1 { width: 96px;  height: 96px;  animation-delay: 0s;   }
-    .ring-2 { width: 132px; height: 132px; animation-delay: 0.4s; }
-    .ring-3 { width: 168px; height: 168px; animation-delay: 0.8s; }
-    @keyframes pulse {
-      0%   { transform: scale(0.92); opacity: 0.75; }
-      70%  { transform: scale(1.05); opacity: 0.05; }
-      100% { transform: scale(1.05); opacity: 0; }
-    }
-    .logo {
-      width: 64px;
-      height: 64px;
-      border-radius: 18px;
-      background: linear-gradient(135deg, var(--primary) 0%, var(--tertiary) 100%);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      color: white;
-      font-weight: 900;
-      font-size: 26px;
-      letter-spacing: -1px;
-      box-shadow: 0 8px 32px rgba(99, 102, 241, 0.4);
-      z-index: 1;
+    @keyframes breathe {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(0.97); }
     }
     .wordmark {
-      margin-top: 28px;
-      color: var(--text);
+      margin-top: 22px;
+      color: #fff;
       font-size: 17px;
-      font-weight: 700;
-      letter-spacing: -0.3px;
-    }
-    .tagline {
-      margin-top: 4px;
-      color: var(--muted);
-      font-size: 11px;
-      letter-spacing: 1.2px;
-      text-transform: uppercase;
       font-weight: 600;
+      letter-spacing: -0.2px;
+    }
+    #splash-text {
+      margin-top: 6px;
+      color: rgba(235, 235, 245, 0.45);
+      font-size: 13px;
     }
     #splash-error {
       position: absolute;
-      bottom: 40px;
-      left: 20px;
-      right: 20px;
-      color: #ff8a80;
-      font-size: 11px;
+      bottom: calc(40px + env(safe-area-inset-bottom));
+      left: 24px;
+      right: 24px;
+      color: #ff6961;
+      font-size: 12px;
       text-align: center;
       white-space: pre-wrap;
       line-height: 1.4;
@@ -120,14 +86,30 @@
 </head>
 <body>
   <div id="splash">
-    <div class="logo-wrap">
-      <div class="ring ring-1"></div>
-      <div class="ring ring-2"></div>
-      <div class="ring ring-3"></div>
-      <div class="logo">GT</div>
-    </div>
+    <svg viewBox="0 0 512 512" aria-hidden="true">
+      <defs>
+        <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#2C2C30"/>
+          <stop offset="1" stop-color="#050505"/>
+        </linearGradient>
+        <linearGradient id="metal" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#FFFFFF"/>
+          <stop offset="1" stop-color="#C9C9CF"/>
+        </linearGradient>
+      </defs>
+      <rect width="512" height="512" fill="url(#bg)"/>
+      <g transform="translate(256 256) rotate(-45)" fill="url(#metal)">
+        <rect x="-72" y="-17" width="144" height="34" rx="12"/>
+        <rect x="66" y="-104" width="48" height="208" rx="20"/>
+        <rect x="-114" y="-104" width="48" height="208" rx="20"/>
+        <rect x="122" y="-74" width="36" height="148" rx="16"/>
+        <rect x="-158" y="-74" width="36" height="148" rx="16"/>
+        <rect x="156" y="-20" width="26" height="40" rx="10"/>
+        <rect x="-182" y="-20" width="26" height="40" rx="10"/>
+      </g>
+    </svg>
     <div class="wordmark">Gym Tracker</div>
-    <div class="tagline" id="splash-text">Cargando</div>
+    <div id="splash-text"></div>
     <div id="splash-error"></div>
   </div>
   <script>
@@ -140,7 +122,7 @@
       window.addEventListener('flutter-first-frame', function () {
         loaded = true;
         splash.classList.add('fade-out');
-        setTimeout(function () { splash.remove(); }, 380);
+        setTimeout(function () { splash.remove(); }, 340);
       });
 
       window.addEventListener('error', function (e) {
@@ -153,20 +135,22 @@
 
       window.addEventListener('unhandledrejection', function (e) {
         if (!loaded && errorBox) {
-          errorBox.textContent = 'Promise rejection: ' + (e.reason || 'sin detalle');
+          errorBox.textContent = 'Error al cargar: ' + (e.reason || 'sin detalle');
         }
       });
 
       setTimeout(function () {
-        if (!loaded && textBox) {
-          textBox.textContent = 'Tardando más de lo normal';
-        }
+        if (!loaded && textBox) textBox.textContent = 'Cargando…';
+      }, 2500);
+
+      setTimeout(function () {
+        if (!loaded && textBox) textBox.textContent = 'Está tardando más de lo normal';
       }, 10000);
 
       setTimeout(function () {
         if (!loaded && errorBox && !errorBox.textContent) {
           errorBox.textContent =
-            'La app no ha cargado en 25s. Mantén pulsado el botón de recargar para forzar.';
+            'No ha cargado en 25 s. Cierra la app y vuelve a abrirla con conexión.';
         }
       }, 25000);
     })();
