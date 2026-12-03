@@ -152,6 +152,8 @@ class PrEvent {
     required this.est1RM,
     required this.isWeightPR,
     required this.is1RMPR,
+    this.sessionId,
+    this.setId,
   });
 
   final DateTime when;
@@ -161,4 +163,8 @@ class PrEvent {
   final double est1RM;
   final bool isWeightPR;
   final bool is1RMPR;
+
+  /// Sesión y serie que batieron el récord (para navegar al detalle).
+  final String? sessionId;
+  final String? setId;
 }

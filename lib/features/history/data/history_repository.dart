@@ -3,12 +3,21 @@ import 'dart:math' as math;
 import 'package:drift/drift.dart';
 
 import '../../../core/database/app_database.dart';
+import '../../../core/database/queries/previous_performance.dart';
 import '../../../core/domain/muscle_group.dart';
+import '../../../core/domain/pr.dart';
+import '../../../core/domain/set_metrics.dart';
 import '../../../core/providers/clock_provider.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/utils/one_rep_max.dart';
 import 'history_models.dart';
 
+/// Consultas de historial, estadísticas y récords.
+///
+/// Todas cuentan SOLO series completadas (`isCompleted = true`) y no
+/// borradas: las series borrador de la sesión activa no existen para el
+/// historial. El volumen es siempre el de series completadas que no son de
+/// calentamiento ([LoggedSetMetrics.workingVolumeKg]).
 class HistoryRepository {
   HistoryRepository({
     required AppDatabase database,
@@ -18,6 +27,11 @@ class HistoryRepository {
 
   final AppDatabase _db;
   final Clock _clock;
+
+  /// Condición de "serie que cuenta" para las uniones con `LoggedSets`.
+  Expression<bool> get _liveCompletedSet =>
+      _db.loggedSets.deletedAt.isNull() &
+      _db.loggedSets.isCompleted.equals(true);
 
   Stream<List<SessionSummary>> watchSessionSummaries() {
     final sessions = _db.workoutSessions;
@@ -38,7 +52,7 @@ class HistoryRepository {
       leftOuterJoin(
         loggedSets,
         loggedSets.loggedExerciseId.equalsExp(loggedExercises.id) &
-            loggedSets.deletedAt.isNull(),
+            _liveCompletedSet,
       ),
     ])
       ..where(sessions.endedAt.isNotNull() & sessions.deletedAt.isNull())
@@ -63,7 +77,7 @@ class HistoryRepository {
         }
         if (set != null && logged != null && acc.seenSetIds.add(set.id)) {
           acc.totalSets++;
-          acc.totalVolumeKg += set.weightKg * set.reps;
+          acc.totalVolumeKg += set.workingVolumeKg;
           acc.setCountByLogged[logged.id] =
               (acc.setCountByLogged[logged.id] ?? 0) + 1;
         }
@@ -86,7 +100,7 @@ class HistoryRepository {
       leftOuterJoin(
         loggedSets,
         loggedSets.loggedExerciseId.equalsExp(loggedExercises.id) &
-            loggedSets.deletedAt.isNull(),
+            _liveCompletedSet,
       ),
     ])
       ..where(sessions.endedAt.isNotNull() & sessions.deletedAt.isNull());
@@ -114,7 +128,7 @@ class HistoryRepository {
         final set = row.readTableOrNull(loggedSets);
         if (set != null && countedSetIds.add(set.id)) {
           totalSets++;
-          totalVolume += set.weightKg * set.reps;
+          totalVolume += set.workingVolumeKg;
         }
       }
 
@@ -128,6 +142,7 @@ class HistoryRepository {
     });
   }
 
+  /// Detalle de una sesión con sus series COMPLETADAS.
   Stream<SessionDetail?> watchSessionDetail(String sessionId) {
     final sessions = _db.workoutSessions;
     final loggedExercises = _db.loggedExercises;
@@ -147,7 +162,7 @@ class HistoryRepository {
       leftOuterJoin(
         loggedSets,
         loggedSets.loggedExerciseId.equalsExp(loggedExercises.id) &
-            loggedSets.deletedAt.isNull(),
+            _liveCompletedSet,
       ),
     ])
       ..where(sessions.id.equals(sessionId) & sessions.deletedAt.isNull())
@@ -171,7 +186,7 @@ class HistoryRepository {
         final set = row.readTableOrNull(loggedSets);
         if (set != null && acc.seenSetIds.add(set.id)) {
           acc.sets.add(set);
-          acc.volumeKg += set.weightKg * set.reps;
+          acc.volumeKg += set.workingVolumeKg;
         }
       }
       final exercisesList = orderedLogged.values
@@ -203,6 +218,9 @@ class HistoryRepository {
     });
   }
 
+  /// Mejores marcas de todos los tiempos por ejercicio (series de trabajo
+  /// completadas, incluida la sesión activa). Para marcar QUÉ serie batió
+  /// un récord usa [watchPrEvents].
   Stream<Map<String, ExercisePRs>> watchAllTimePRs() {
     final loggedExercises = _db.loggedExercises;
     final loggedSets = _db.loggedSets;
@@ -216,7 +234,7 @@ class HistoryRepository {
       innerJoin(sessions, sessions.id.equalsExp(loggedExercises.sessionId)),
     ])
       ..where(
-        loggedSets.deletedAt.isNull() &
+        _liveCompletedSet &
             loggedSets.isWarmup.equals(false) &
             loggedExercises.deletedAt.isNull() &
             sessions.deletedAt.isNull(),
@@ -227,23 +245,8 @@ class HistoryRepository {
       for (final row in rows) {
         final set = row.readTable(loggedSets);
         final logged = row.readTable(loggedExercises);
-        final est1RM =
-            estimatedOneRepMax(weightKg: set.weightKg, reps: set.reps);
-        final volume = set.weightKg * set.reps;
-        final existing = byExercise[logged.exerciseId];
-        if (existing == null) {
-          byExercise[logged.exerciseId] = ExercisePRs(
-            bestWeightKg: set.weightKg,
-            bestEst1RMKg: est1RM,
-            bestVolumeSetKg: volume,
-          );
-        } else {
-          byExercise[logged.exerciseId] = ExercisePRs(
-            bestWeightKg: math.max(existing.bestWeightKg, set.weightKg),
-            bestEst1RMKg: math.max(existing.bestEst1RMKg, est1RM),
-            bestVolumeSetKg: math.max(existing.bestVolumeSetKg, volume),
-          );
-        }
+        byExercise[logged.exerciseId] =
+            _mergePRs(byExercise[logged.exerciseId], set);
       }
       return byExercise;
     });
@@ -265,13 +268,15 @@ class HistoryRepository {
     ])
       ..where(
         loggedExercises.exerciseId.equals(exerciseId) &
-            loggedSets.deletedAt.isNull() &
+            _liveCompletedSet &
             loggedExercises.deletedAt.isNull() &
             sessions.deletedAt.isNull() &
             sessions.endedAt.isNotNull(),
       )
       ..orderBy([
         OrderingTerm.desc(sessions.startedAt),
+        OrderingTerm.desc(sessions.id),
+        OrderingTerm.asc(loggedExercises.orderInSession),
         OrderingTerm.asc(loggedSets.setNumber),
       ]);
 
@@ -294,22 +299,7 @@ class HistoryRepository {
         acc.sets.add(set);
         totalSets++;
         if (set.isWarmup) continue;
-        final est1RM =
-            estimatedOneRepMax(weightKg: set.weightKg, reps: set.reps);
-        final volume = set.weightKg * set.reps;
-        if (prs == null) {
-          prs = ExercisePRs(
-            bestWeightKg: set.weightKg,
-            bestEst1RMKg: est1RM,
-            bestVolumeSetKg: volume,
-          );
-        } else {
-          prs = ExercisePRs(
-            bestWeightKg: math.max(prs.bestWeightKg, set.weightKg),
-            bestEst1RMKg: math.max(prs.bestEst1RMKg, est1RM),
-            bestVolumeSetKg: math.max(prs.bestVolumeSetKg, volume),
-          );
-        }
+        prs = _mergePRs(prs, set);
       }
       return ExerciseHistory(
         exercise: exercise,
@@ -324,13 +314,15 @@ class HistoryRepository {
     });
   }
 
+  /// Volumen por grupo muscular primario en los últimos [days] días de
+  /// calendario (series de trabajo completadas; incluye la sesión activa).
   Stream<Map<MuscleGroup, double>> watchVolumeByMuscleGroup({int days = 7}) {
     final sessions = _db.workoutSessions;
     final loggedExercises = _db.loggedExercises;
     final loggedSets = _db.loggedSets;
     final exercises = _db.exercises;
 
-    final cutoff = _clock().subtract(Duration(days: days));
+    final cutoff = addDays(_clock(), -days);
 
     final query = _db.select(loggedSets).join([
       innerJoin(
@@ -347,7 +339,7 @@ class HistoryRepository {
       ),
     ])
       ..where(
-        loggedSets.deletedAt.isNull() &
+        _liveCompletedSet &
             loggedExercises.deletedAt.isNull() &
             sessions.deletedAt.isNull() &
             loggedSets.isWarmup.equals(false) &
@@ -359,7 +351,7 @@ class HistoryRepository {
       for (final row in rows) {
         final set = row.readTable(loggedSets);
         final exercise = row.readTable(exercises);
-        final volume = set.weightKg * set.reps;
+        final volume = set.workingVolumeKg;
         for (final muscle in exercise.primaryMuscles) {
           result[muscle] = (result[muscle] ?? 0) + volume;
         }
@@ -368,47 +360,30 @@ class HistoryRepository {
     });
   }
 
-  /// Sets de la última sesión (completada) anterior a [excludingSessionId]
-  /// para [exerciseId]. Devuelve null si no hay sesión previa.
+  /// Series COMPLETADAS (calentamiento incluido) de la última sesión
+  /// terminada, distinta de [excludingSessionId], en la que [exerciseId]
+  /// tiene alguna serie completada. Devuelve null si no hay ninguna.
   Future<({DateTime sessionStartedAt, List<LoggedSetRow> sets})?>
       getPreviousExerciseSets({
     required String exerciseId,
     String? excludingSessionId,
   }) async {
-    final sessions = _db.workoutSessions;
-    final loggedExercises = _db.loggedExercises;
-    final loggedSets = _db.loggedSets;
-
-    final loggedQuery = _db.select(loggedExercises).join([
-      innerJoin(sessions, sessions.id.equalsExp(loggedExercises.sessionId)),
-    ])
-      ..where(loggedExercises.exerciseId.equals(exerciseId) &
-          loggedExercises.deletedAt.isNull() &
-          sessions.deletedAt.isNull() &
-          sessions.endedAt.isNotNull() &
-          (excludingSessionId == null
-              ? const Constant(true)
-              : sessions.id.equals(excludingSessionId).not()))
-      ..orderBy([OrderingTerm.desc(sessions.startedAt)])
-      ..limit(1);
-
-    final rows = await loggedQuery.get();
-    if (rows.isEmpty) return null;
-    final logged = rows.first.readTable(loggedExercises);
-    final session = rows.first.readTable(sessions);
-
-    final sets = await (_db.select(loggedSets)
-          ..where((t) =>
-              t.loggedExerciseId.equals(logged.id) & t.deletedAt.isNull())
-          ..orderBy([(t) => OrderingTerm.asc(t.setNumber)]))
-        .get();
-    return (sessionStartedAt: session.startedAt, sets: sets);
+    final previous = await findPreviousPerformance(
+      _db,
+      exerciseId: exerciseId,
+      excludingSessionId: excludingSessionId,
+    );
+    if (previous == null) return null;
+    return (
+      sessionStartedAt: previous.session.startedAt,
+      sets: previous.sets,
+    );
   }
 
   /// Ejercicios cerca de batir su PR de peso: filtra los que se han
   /// entrenado en los últimos [recentDays] días y cuyo peso máximo
   /// reciente está al menos al [minRatio] del PR all-time (sin haberlo
-  /// igualado todavía).
+  /// igualado todavía). Solo series de trabajo completadas.
   Stream<List<NearPR>> watchExercisesNearPR({
     int recentDays = 21,
     double minRatio = 0.92,
@@ -419,7 +394,7 @@ class HistoryRepository {
     final loggedSets = _db.loggedSets;
     final exercises = _db.exercises;
 
-    final cutoff = _clock().subtract(Duration(days: recentDays));
+    final cutoff = addDays(_clock(), -recentDays);
 
     final query = _db.select(loggedSets).join([
       innerJoin(loggedExercises,
@@ -429,7 +404,7 @@ class HistoryRepository {
           exercises, exercises.id.equalsExp(loggedExercises.exerciseId)),
     ])
       ..where(
-        loggedSets.deletedAt.isNull() &
+        _liveCompletedSet &
             loggedExercises.deletedAt.isNull() &
             sessions.deletedAt.isNull() &
             loggedSets.isWarmup.equals(false),
@@ -443,7 +418,6 @@ class HistoryRepository {
 
       for (final row in rows) {
         final set = row.readTable(loggedSets);
-        final logged = row.readTable(loggedExercises);
         final session = row.readTable(sessions);
         final ex = row.readTable(exercises);
         exById[ex.id] = ex;
@@ -487,73 +461,84 @@ class HistoryRepository {
     });
   }
 
-  Stream<List<PrEvent>> watchRecentPRs({int limit = 10}) {
-    final sessions = _db.workoutSessions;
-    final loggedExercises = _db.loggedExercises;
-    final loggedSets = _db.loggedSets;
-    final exercises = _db.exercises;
+  // ─── Récords (PR) ──────────────────────────────────────────────────────
 
-    final query = _db.select(loggedSets).join([
+  /// Series que batieron un récord en su momento: `setId → {PrKind}`.
+  /// Reglas en [computePrEvents] (sin récords en la primera sesión de cada
+  /// ejercicio; cada serie compite con todas las anteriores, también las de
+  /// su propia sesión). Incluye la sesión activa.
+  Stream<Map<String, Set<PrKind>>> watchPrEvents() {
+    return _prSetsQuery().watch().map(
+          (rows) => computePrEvents(rows.map(_toPrRecord)),
+        );
+  }
+
+  /// Récords que bate la serie [setId] con las mismas reglas que
+  /// [watchPrEvents]. Pensado para celebrar justo después de marcarla como
+  /// completada. Vacío si no bate nada, no existe o no está completada.
+  Future<Set<PrKind>> prKindsForSet(String setId) async {
+    final owner = await (_db.select(_db.loggedSets).join([
       innerJoin(
-        loggedExercises,
-        loggedExercises.id.equalsExp(loggedSets.loggedExerciseId),
-      ),
-      innerJoin(
-        sessions,
-        sessions.id.equalsExp(loggedExercises.sessionId),
-      ),
-      innerJoin(
-        exercises,
-        exercises.id.equalsExp(loggedExercises.exerciseId),
+        _db.loggedExercises,
+        _db.loggedExercises.id.equalsExp(_db.loggedSets.loggedExerciseId),
       ),
     ])
-      ..where(
-        loggedSets.deletedAt.isNull() &
-            loggedExercises.deletedAt.isNull() &
-            sessions.deletedAt.isNull() &
-            sessions.endedAt.isNotNull() &
-            loggedSets.isWarmup.equals(false),
-      )
-      ..orderBy([
-        OrderingTerm.asc(sessions.startedAt),
-        OrderingTerm.asc(loggedSets.setNumber),
-      ]);
+          ..where(_db.loggedSets.id.equals(setId)))
+        .getSingleOrNull();
+    if (owner == null) return const <PrKind>{};
+    final exerciseId = owner.readTable(_db.loggedExercises).exerciseId;
+    final rows = await _prSetsQuery(exerciseId: exerciseId).get();
+    return computePrEvents(rows.map(_toPrRecord))[setId] ?? const <PrKind>{};
+  }
+
+  /// Últimos récords de sesiones TERMINADAS, más recientes primero, con las
+  /// mismas reglas que [watchPrEvents].
+  Stream<List<PrEvent>> watchRecentPRs({int limit = 10}) {
+    final exercises = _db.exercises;
+    final query = _prSetsQuery(includeExercise: true);
 
     return query.watch().map((rows) {
-      final events = <PrEvent>[];
-      final bestWeight = <String, double>{};
-      final best1RM = <String, double>{};
+      final records = <PrSetRecord>[];
+      final byId = <String, ({LoggedSetRow set, WorkoutSessionRow session,
+          ExerciseRow exercise, PrSetRecord record})>{};
       for (final row in rows) {
-        final set = row.readTable(loggedSets);
-        final logged = row.readTable(loggedExercises);
-        final session = row.readTable(sessions);
-        final exercise = row.readTable(exercises);
-        final est = estimatedOneRepMax(
-          weightKg: set.weightKg,
-          reps: set.reps,
+        final record = _toPrRecord(row);
+        records.add(record);
+        byId[record.setId] = (
+          set: row.readTable(_db.loggedSets),
+          session: row.readTable(_db.workoutSessions),
+          exercise: row.readTable(exercises),
+          record: record,
         );
-        final prevW = bestWeight[logged.exerciseId] ?? 0;
-        final prev1 = best1RM[logged.exerciseId] ?? 0;
-        final isWeightPR = set.weightKg > prevW + 0.001;
-        final is1RMPR = est > prev1 + 0.001;
-        if (isWeightPR || is1RMPR) {
-          events.add(PrEvent(
-            when: session.startedAt,
-            exercise: exercise,
-            weightKg: set.weightKg,
-            reps: set.reps,
-            est1RM: est,
-            isWeightPR: isWeightPR,
-            is1RMPR: is1RMPR,
-          ));
-        }
-        if (isWeightPR) bestWeight[logged.exerciseId] = set.weightKg;
-        if (is1RMPR) best1RM[logged.exerciseId] = est;
       }
-      events.sort((a, b) => b.when.compareTo(a.when));
-      if (events.length > limit) {
-        return events.sublist(0, limit);
-      }
+      final prs = computePrEvents(records);
+      final hits = [
+        for (final entry in prs.entries)
+          if (byId[entry.key]!.session.endedAt != null)
+            (info: byId[entry.key]!, kinds: entry.value),
+      ]..sort(
+          (a, b) =>
+              compareSetRecordsChronologically(b.info.record, a.info.record),
+        );
+      final events = hits
+          .take(limit)
+          .map(
+            (h) => PrEvent(
+              when: h.info.session.startedAt,
+              exercise: h.info.exercise,
+              weightKg: h.info.set.weightKg,
+              reps: h.info.set.reps,
+              est1RM: estimatedOneRepMax(
+                weightKg: h.info.set.weightKg,
+                reps: h.info.set.reps,
+              ),
+              isWeightPR: h.kinds.contains(PrKind.weight),
+              is1RMPR: h.kinds.contains(PrKind.oneRm),
+              sessionId: h.info.session.id,
+              setId: h.info.set.id,
+            ),
+          )
+          .toList(growable: false);
       return events;
     });
   }
@@ -582,6 +567,80 @@ class HistoryRepository {
         notes: value,
         updatedAt: Value(now),
       ),
+    );
+  }
+
+  // ─── Internos ──────────────────────────────────────────────────────────
+
+  /// Series candidatas a récord: de trabajo, completadas y vivas (serie,
+  /// ejercicio registrado y sesión), de cualquier sesión (terminada o
+  /// activa). El filtrado definitivo lo repite [computePrEvents].
+  JoinedSelectStatement<HasResultSet, dynamic> _prSetsQuery({
+    String? exerciseId,
+    bool includeExercise = false,
+  }) {
+    final loggedSets = _db.loggedSets;
+    final loggedExercises = _db.loggedExercises;
+    final sessions = _db.workoutSessions;
+
+    Expression<bool> filter = _liveCompletedSet &
+        loggedSets.isWarmup.equals(false) &
+        loggedExercises.deletedAt.isNull() &
+        sessions.deletedAt.isNull();
+    if (exerciseId != null) {
+      filter = filter & loggedExercises.exerciseId.equals(exerciseId);
+    }
+
+    return _db.select(loggedSets).join([
+      innerJoin(
+        loggedExercises,
+        loggedExercises.id.equalsExp(loggedSets.loggedExerciseId),
+      ),
+      innerJoin(sessions, sessions.id.equalsExp(loggedExercises.sessionId)),
+      if (includeExercise)
+        innerJoin(
+          _db.exercises,
+          _db.exercises.id.equalsExp(loggedExercises.exerciseId),
+        ),
+    ])
+      ..where(filter);
+  }
+
+  PrSetRecord _toPrRecord(TypedResult row) {
+    final set = row.readTable(_db.loggedSets);
+    final logged = row.readTable(_db.loggedExercises);
+    final session = row.readTable(_db.workoutSessions);
+    return PrSetRecord(
+      setId: set.id,
+      exerciseId: logged.exerciseId,
+      sessionId: session.id,
+      sessionStartedAt: session.startedAt,
+      orderInSession: logged.orderInSession,
+      setNumber: set.setNumber,
+      weightKg: set.weightKg,
+      reps: set.reps,
+      isWarmup: set.isWarmup,
+      isCompleted: set.isCompleted,
+      isDeleted: set.deletedAt != null ||
+          logged.deletedAt != null ||
+          session.deletedAt != null,
+    );
+  }
+
+  static ExercisePRs _mergePRs(ExercisePRs? current, LoggedSetRow set) {
+    final est1RM = estimatedOneRepMax(weightKg: set.weightKg, reps: set.reps);
+    final volume = set.weightKg * set.reps;
+    if (current == null) {
+      return ExercisePRs(
+        bestWeightKg: set.weightKg,
+        bestEst1RMKg: est1RM,
+        bestVolumeSetKg: volume,
+      );
+    }
+    return ExercisePRs(
+      bestWeightKg: math.max(current.bestWeightKg, set.weightKg),
+      bestEst1RMKg: math.max(current.bestEst1RMKg, est1RM),
+      bestVolumeSetKg: math.max(current.bestVolumeSetKg, volume),
     );
   }
 }

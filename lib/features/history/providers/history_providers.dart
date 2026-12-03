@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/database/app_database.dart';
 import '../../../core/domain/muscle_group.dart';
+import '../../../core/domain/pr.dart';
 import '../../../core/domain/streak.dart';
 import '../../../core/providers/clock_provider.dart';
 import '../../../core/providers/database_provider.dart';
@@ -60,6 +61,14 @@ final allTimePRsProvider =
 final exerciseHistoryProvider =
     StreamProvider.family<ExerciseHistory?, String>((ref, exerciseId) {
   return ref.watch(historyRepositoryProvider).watchExerciseHistory(exerciseId);
+});
+
+/// Series que batieron un récord en su momento: `setId → {PrKind}`.
+/// Úsalo para las insignias PESO / 1RM del detalle de sesión y del
+/// historial por ejercicio (en lugar de comparar con [allTimePRsProvider],
+/// que marcaría todas las series que empatan con la mejor marca actual).
+final prEventsProvider = StreamProvider<Map<String, Set<PrKind>>>((ref) {
+  return ref.watch(historyRepositoryProvider).watchPrEvents();
 });
 
 final recentPRsProvider = StreamProvider<List<PrEvent>>((ref) {

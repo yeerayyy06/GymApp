@@ -276,6 +276,8 @@ class RoutineRepository {
 
       for (var i = 0; i < rows.length; i++) {
         final logged = rows[i].readTable(loggedExercises);
+        // Series de trabajo vivas: completadas y, en la sesión activa, también
+        // los borradores planificados (cuentan para el nº de series objetivo).
         final setsForExercise = await (_db.select(loggedSets)
               ..where((t) =>
                   t.loggedExerciseId.equals(logged.id) &
@@ -283,10 +285,22 @@ class RoutineRepository {
                   t.isWarmup.equals(false)))
             .get();
         final targetSets = setsForExercise.isEmpty ? 3 : setsForExercise.length;
+        // El rango de reps sale de las series completadas si las hay (si no,
+        // de los borradores); las de 0 reps (filas vacías) no cuentan.
+        final completedReps = [
+          for (final s in setsForExercise)
+            if (s.isCompleted && s.reps > 0) s.reps,
+        ];
+        final repsList = completedReps.isNotEmpty
+            ? completedReps
+            : [
+                for (final s in setsForExercise)
+                  if (s.reps > 0) s.reps,
+              ];
+        repsList.sort();
         int targetRepsMin = 8;
         int targetRepsMax = 12;
-        if (setsForExercise.isNotEmpty) {
-          final repsList = setsForExercise.map((s) => s.reps).toList()..sort();
+        if (repsList.isNotEmpty) {
           targetRepsMin = repsList.first;
           targetRepsMax = repsList.last;
         }

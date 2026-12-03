@@ -37,7 +37,18 @@ final loggedExercisesProvider = StreamProvider.family<
   return ref.watch(workoutRepositoryProvider).watchLoggedExercises(sessionId);
 });
 
+/// Todas las series vivas (completadas y borradores) de un ejercicio
+/// registrado. Familia por `loggedExerciseId`.
 final setsProvider =
     StreamProvider.family<List<LoggedSetRow>, String>((ref, loggedExerciseId) {
   return ref.watch(workoutRepositoryProvider).watchSets(loggedExerciseId);
+});
+
+/// Totales en vivo de una sesión (series completadas, volumen, ejercicios).
+/// Familia por `sessionId`.
+final sessionLiveStatsProvider =
+    StreamProvider.family<SessionLiveStats, String>((ref, sessionId) {
+  return ref
+      .watch(workoutRepositoryProvider)
+      .watchSessionLiveStats(sessionId);
 });
