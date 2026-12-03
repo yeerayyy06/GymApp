@@ -1,11 +1,13 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:gym_tracker/core/database/app_database.dart';
+import 'package:gym_tracker/core/providers/database_provider.dart';
 import 'package:gym_tracker/core/providers/settings_providers.dart';
-import 'package:gym_tracker/features/workout/providers/workout_providers.dart';
 import 'package:gym_tracker/main.dart';
+
+import 'helpers/test_env.dart';
 
 void main() {
   testWidgets('App boots and renders floating navigation', (tester) async {
@@ -13,24 +15,41 @@ void main() {
       'settings.hasCompletedOnboarding': true,
     });
     final prefs = await SharedPreferences.getInstance();
+    // Base de datos real (SQLite en memoria): el bootstrap siembra el
+    // catálogo y las pantallas leen de verdad, sin stubs de providers.
+    final db = newTestDatabase();
 
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
           sharedPreferencesProvider.overrideWithValue(prefs),
-          bootstrapProvider.overrideWith((ref) async {}),
-          activeSessionProvider.overrideWith(
-            (ref) => Stream<WorkoutSessionRow?>.value(null),
-          ),
+          databaseProvider.overrideWith((ref) {
+            ref.onDispose(db.close);
+            return db;
+          }),
         ],
         child: const GymTrackerApp(),
       ),
     );
-    await tester.pumpAndSettle();
+    // Frames fijos en lugar de pumpAndSettle: la UI tiene animaciones que no
+    // terminan nunca (shimmer, pulsos).
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
 
-    // La barra de navegación flotante muestra las tres pestañas.
+    expect(tester.takeException(), isNull);
+    // La barra de navegación flotante muestra las pestañas.
     expect(find.text('Historial'), findsWidgets);
     expect(find.text('Entrenar'), findsWidgets);
     expect(find.text('Perfil'), findsWidgets);
+
+    final exercises =
+        await tester.runAsync(() => db.select(db.exercises).get());
+    expect(exercises, isNotEmpty);
+
+    // Desmonta el árbol (cierra los streams de Drift y la base de datos)
+    // antes de que el test compruebe que no quedan timers pendientes.
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 1));
   });
 }
