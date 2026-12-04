@@ -115,10 +115,19 @@ class BackupService {
 
   /// Prefijos de preferencias que viajan en la copia (y que una
   /// restauración reemplaza).
-  static const preferencePrefixes = <String>['settings.', 'health.', 'demo.'];
+  static const preferencePrefixes = <String>[
+    'settings.',
+    'health.',
+    'demo.',
+    'training.',
+  ];
 
   /// Prefijos que borra [clearAllData] (los `settings.*` se conservan).
-  static const _wipedPreferencePrefixes = <String>['health.', 'demo.'];
+  static const _wipedPreferencePrefixes = <String>[
+    'health.',
+    'demo.',
+    'training.',
+  ];
 
   static const _tables = <String>[
     'exercises',

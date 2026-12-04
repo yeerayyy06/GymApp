@@ -19,6 +19,7 @@ import 'widgets/activity_heatmap_card.dart';
 import 'widgets/bodyweight_form_dialog.dart';
 import 'widgets/muscle_donut_card.dart';
 import 'widgets/muscle_volume_card.dart';
+import 'widgets/streak_sheet.dart';
 import 'widgets/weekly_volume_chart.dart';
 
 Future<void> _addWeight(BuildContext context, WidgetRef ref) async {
@@ -85,13 +86,10 @@ class _Highlights extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final now = ref.watch(clockProvider)();
     final unit = ref.watch(settingsProvider).weightUnit;
-    final sums = ref.watch(sessionSummariesProvider).valueOrNull ?? const [];
     final stats = ref.watch(historyStatsProvider).valueOrNull;
     final latest = entries.isEmpty ? null : entries.first;
     final previous = entries.length > 1 ? entries[1] : null;
-    final streak = ref.watch(currentWeekStreakProvider).valueOrNull ?? 0;
-    final trainedThisWeek =
-        sums.any((s) => !s.session.startedAt.isBefore(mondayOf(now)));
+    final streak = streakTileText(ref.watch(streakSummaryProvider).valueOrNull);
 
     String weightCaption() {
       if (latest == null) return 'Sin registros';
@@ -130,13 +128,14 @@ class _Highlights extends ConsumerWidget {
               Expanded(
                 child: _HighlightTile(
                   icon: Icons.local_fire_department_rounded,
-                  title: 'Racha',
+                  title: streak.title,
                   color: AppColors.orange,
-                  value: '$streak',
-                  unit: streak == 1 ? 'semana' : 'semanas',
-                  caption: trainedThisWeek
-                      ? 'Esta semana ya cuenta'
-                      : 'Entrena esta semana para seguir',
+                  value: streak.value,
+                  unit: streak.unit,
+                  caption: streak.caption,
+                  onTap: () => showStreakSheet(context),
+                  trailingIcon: Icons.chevron_right_rounded,
+                  semantic: 'Ver racha semanal',
                 ),
               ),
             ],
@@ -222,7 +221,7 @@ class _HighlightTile extends StatelessWidget {
                 Container(
                   width: 26,
                   height: 26,
-                  decoration: const BoxDecoration(
+                  decoration: BoxDecoration(
                     color: AppColors.fill3,
                     shape: BoxShape.circle,
                   ),
@@ -350,7 +349,7 @@ class _WeightRow extends ConsumerWidget {
               ),
               Text(relativeDay(entry.measuredAt, now), style: text.bodyMedium?.copyWith(color: AppColors.label2)),
               const SizedBox(width: 4),
-              const Icon(Icons.chevron_right_rounded,
+              Icon(Icons.chevron_right_rounded,
                   size: 20, color: AppColors.label3),
             ],
           ),
@@ -403,7 +402,7 @@ class _BackupReminder extends ConsumerWidget {
                 ],
               ),
             ),
-            const Icon(Icons.chevron_right_rounded, color: AppColors.label3),
+            Icon(Icons.chevron_right_rounded, color: AppColors.label3),
           ],
         ),
       ),

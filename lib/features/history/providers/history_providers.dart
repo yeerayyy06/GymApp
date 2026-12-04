@@ -6,6 +6,7 @@ import '../../../core/domain/pr.dart';
 import '../../../core/domain/streak.dart';
 import '../../../core/providers/clock_provider.dart';
 import '../../../core/providers/database_provider.dart';
+import '../../../core/providers/rest_weeks_provider.dart';
 import '../../../core/utils/formatters.dart';
 import '../data/history_models.dart';
 import '../data/history_repository.dart';
@@ -157,6 +158,21 @@ final currentWeekStreakProvider = Provider<AsyncValue<int>>((ref) {
   final clock = ref.watch(clockProvider);
   return asyncSums.whenData(
     (sums) => weekStreak(sums.map((s) => s.session.startedAt), clock()),
+  );
+});
+
+/// Racha semanal completa: actual, mejor, semanas activas, recuperación
+/// pendiente y estado de las últimas 12 semanas (con semanas de descanso).
+final streakSummaryProvider = Provider<AsyncValue<StreakSummary>>((ref) {
+  final asyncSums = ref.watch(sessionSummariesProvider);
+  final rest = ref.watch(restWeeksProvider);
+  final clock = ref.watch(clockProvider);
+  return asyncSums.whenData(
+    (sums) => computeStreakSummary(
+      sums.map((s) => s.session.startedAt),
+      clock(),
+      restWeeks: rest,
+    ),
   );
 });
 
