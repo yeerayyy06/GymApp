@@ -92,12 +92,15 @@ class GroupedTile extends StatelessWidget {
     final chevron = showChevron ?? (onTap != null && trailing == null);
     // Título como etiqueta y subtítulo como pista (VoiceOver los lee en
     // ese orden). Si hay un control a la derecha, se deja accesible.
+    final merged = trailing != null;
     return Semantics(
       button: onTap != null,
-      label: title,
-      value: value,
-      hint: subtitle,
-      excludeSemantics: trailing == null,
+      // Con un control a la derecha, la fila hereda su semántica y el texto
+      // de sus hijos; así el título no se anuncia dos veces.
+      label: merged ? null : title,
+      value: merged ? null : value,
+      hint: merged ? null : subtitle,
+      excludeSemantics: !merged,
       onTap: trailing == null ? onTap : null,
       child: InkWell(
         onTap: onTap,
@@ -148,7 +151,7 @@ class GroupedTile extends StatelessWidget {
                 ],
                 if (chevron) ...[
                   const SizedBox(width: 4),
-                  const Icon(Icons.chevron_right_rounded,
+                  Icon(Icons.chevron_right_rounded,
                       size: 22, color: AppColors.label3),
                 ],
               ],

@@ -13,19 +13,32 @@ abstract final class AppColors {
   static const surface1 = Color(0xFF1C1C1E);
   static const surface2 = Color(0xFF2C2C2E);
   static const surface3 = Color(0xFF3A3A3C);
-  static const separator = Color(0xFF38383A);
+  /// Contraste aumentado (Ajustes › Accesibilidad). Safari no informa a
+  /// las apps web del ajuste de iOS, así que la app tiene el suyo propio.
+  /// Se fija antes de construir el tema (ver [AppTheme]).
+  static bool highContrast = false;
+
+  static Color get separator =>
+      highContrast ? const Color(0xFF636366) : const Color(0xFF38383A);
 
   // Jerarquía de texto (label, secondaryLabel, tertiaryLabel...).
   static const label = Color(0xFFFFFFFF);
-  static const label2 = Color(0x99EBEBF5);
-  static const label3 = Color(0x4DEBEBF5);
-  static const label4 = Color(0x29EBEBF5);
+  static Color get label2 =>
+      highContrast ? const Color(0xD9EBEBF5) : const Color(0x99EBEBF5);
+  static Color get label3 =>
+      highContrast ? const Color(0x99EBEBF5) : const Color(0x4DEBEBF5);
+  static Color get label4 =>
+      highContrast ? const Color(0x66EBEBF5) : const Color(0x29EBEBF5);
 
   // Rellenos translúcidos para controles.
-  static const fill1 = Color(0x5C787880);
-  static const fill2 = Color(0x52787880);
-  static const fill3 = Color(0x3D767680);
-  static const fill4 = Color(0x2E767680);
+  static Color get fill1 =>
+      highContrast ? const Color(0x7A787880) : const Color(0x5C787880);
+  static Color get fill2 =>
+      highContrast ? const Color(0x70787880) : const Color(0x52787880);
+  static Color get fill3 =>
+      highContrast ? const Color(0x5C767680) : const Color(0x3D767680);
+  static Color get fill4 =>
+      highContrast ? const Color(0x4D767680) : const Color(0x2E767680);
 
   // Colores de sistema (variante oscura).
   static const red = Color(0xFFFF453A);
@@ -74,17 +87,19 @@ class AppTheme {
   AppTheme._();
 
   /// Identidad por defecto: blanco sobre negro.
-  static ThemeData get mono => _build(
+  static ThemeData mono({bool highContrast = false}) => _build(
         accent: AppColors.label,
         onAccent: AppColors.background,
+        highContrast: highContrast,
       );
 
   /// Variante con acento de color elegido por el usuario.
-  static ThemeData colored(Color accent) => _build(
+  static ThemeData colored(Color accent, {bool highContrast = false}) => _build(
         accent: accent,
         onAccent: accent.computeLuminance() > 0.55
             ? AppColors.background
             : AppColors.label,
+        highContrast: highContrast,
       );
 
   /// Traduce el nombre del acento elegido en Ajustes a un color de
@@ -107,7 +122,12 @@ class AppTheme {
     }
   }
 
-  static ThemeData _build({required Color accent, required Color onAccent}) {
+  static ThemeData _build({
+    required Color accent,
+    required Color onAccent,
+    required bool highContrast,
+  }) {
+    AppColors.highContrast = highContrast;
     final scheme = const ColorScheme.dark().copyWith(
       primary: accent,
       onPrimary: onAccent,
@@ -182,7 +202,7 @@ class AppTheme {
           shape: const StadiumBorder(),
           minimumSize: const Size(0, 44),
           foregroundColor: AppColors.label,
-          side: const BorderSide(color: AppColors.separator),
+          side: BorderSide(color: AppColors.separator),
           textStyle: text.labelLarge,
         ),
       ),
@@ -204,7 +224,7 @@ class AppTheme {
           borderRadius: BorderRadius.all(Radius.circular(AppRadii.card)),
         ),
       ),
-      dividerTheme: const DividerThemeData(
+      dividerTheme: DividerThemeData(
         color: AppColors.separator,
         thickness: 0.5,
         space: 0.5,
@@ -230,7 +250,7 @@ class AppTheme {
         titleTextStyle: text.titleLarge,
         contentTextStyle: text.bodyMedium?.copyWith(color: AppColors.label2),
       ),
-      bottomSheetTheme: const BottomSheetThemeData(
+      bottomSheetTheme: BottomSheetThemeData(
         backgroundColor: AppColors.surface1,
         surfaceTintColor: Colors.transparent,
         modalBackgroundColor: AppColors.surface1,

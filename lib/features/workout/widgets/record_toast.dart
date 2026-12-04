@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../../../core/app_theme.dart';
 import '../../../shared/widgets/liquid_glass.dart';
+import '../../../shared/accessibility.dart';
 
 OverlayEntry? _current;
 
@@ -90,7 +91,9 @@ class _RecordToastState extends State<_RecordToast>
         child: AnimatedBuilder(
           animation: curve,
           builder: (context, child) => Transform.translate(
-            offset: Offset(0, -80 * (1 - curve.value)),
+            offset: AppAccessibility.reduceMotionOf(context)
+                ? Offset.zero
+                : Offset(0, -80 * (1 - curve.value)),
             child: Opacity(opacity: _c.value.clamp(0, 1), child: child),
           ),
           child: Material(

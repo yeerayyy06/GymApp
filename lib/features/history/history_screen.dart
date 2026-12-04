@@ -179,7 +179,7 @@ class _EmptyHistory extends StatelessWidget {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          const Icon(Icons.history_rounded, size: 44, color: AppColors.label3),
+          Icon(Icons.history_rounded, size: 44, color: AppColors.label3),
           const SizedBox(height: 14),
           Text('Aún no hay entrenamientos', style: text.titleMedium),
           const SizedBox(height: 6),

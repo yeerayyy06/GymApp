@@ -40,7 +40,7 @@ class SessionCard extends ConsumerWidget {
           Row(
             children: [
               Expanded(child: Text(title, style: text.titleMedium)),
-              const Icon(Icons.chevron_right_rounded,
+              Icon(Icons.chevron_right_rounded,
                   size: 22, color: AppColors.label3),
             ],
           ),

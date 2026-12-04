@@ -272,7 +272,7 @@ class _NoRoutines extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(20, 22, 20, 18),
         child: Column(
           children: [
-            const Icon(Icons.format_list_bulleted_rounded,
+            Icon(Icons.format_list_bulleted_rounded,
                 size: 30, color: AppColors.label2),
             const SizedBox(height: 10),
             Text('Crea tu primera rutina', style: text.titleMedium),

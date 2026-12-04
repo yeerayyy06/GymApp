@@ -158,7 +158,7 @@ class _WelcomePage extends StatelessWidget {
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const Icon(Icons.lock_rounded, size: 14, color: AppColors.label3),
+            Icon(Icons.lock_rounded, size: 14, color: AppColors.label3),
             const SizedBox(width: 6),
             Text(
               'Tus datos se quedan en este dispositivo',

@@ -91,7 +91,7 @@ class LoggedExerciseCard extends ConsumerWidget {
                 GestureDetector(
                   behavior: HitTestBehavior.opaque,
                   onTap: () => _menu(context, ref, sets),
-                  child: const Padding(
+                  child: Padding(
                     padding: EdgeInsets.fromLTRB(10, 4, 6, 4),
                     child: Icon(Icons.more_horiz_rounded, color: AppColors.label2),
                   ),
@@ -713,7 +713,7 @@ class _RestChip extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.timer_outlined, size: 14, color: AppColors.label2),
+              Icon(Icons.timer_outlined, size: 14, color: AppColors.label2),
               const SizedBox(width: 4),
               Text(
                 label,

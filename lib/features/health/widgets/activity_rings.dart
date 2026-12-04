@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import '../../../shared/accessibility.dart';
 
 class RingData {
   const RingData({
@@ -33,9 +34,10 @@ class ActivityRings extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final reduce = AppAccessibility.reduceMotionOf(context);
     return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0, end: 1),
-      duration: const Duration(milliseconds: 1100),
+      tween: Tween(begin: reduce ? 1 : 0, end: 1),
+      duration: reduce ? Duration.zero : const Duration(milliseconds: 1100),
       curve: Curves.easeOutCubic,
       builder: (context, t, _) {
         return SizedBox(

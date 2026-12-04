@@ -67,7 +67,7 @@ class _ExercisePickerSheetState extends ConsumerState<ExercisePickerSheet> {
           padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
           child: TextField(
             textInputAction: TextInputAction.search,
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               hintText: 'Buscar ejercicio',
               prefixIcon: Icon(Icons.search_rounded, color: AppColors.label2),
               isDense: true,

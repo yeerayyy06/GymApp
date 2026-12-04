@@ -180,7 +180,7 @@ class _EntryCard extends ConsumerWidget {
                   style: text.titleSmall,
                 ),
               ),
-              const Icon(Icons.chevron_right_rounded,
+              Icon(Icons.chevron_right_rounded,
                   size: 20, color: AppColors.label3),
             ],
           ),

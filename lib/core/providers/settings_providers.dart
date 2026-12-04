@@ -75,6 +75,16 @@ class SettingsNotifier extends StateNotifier<SettingsState> {
     await _service.saveAppearanceMode(mode);
   }
 
+  Future<void> setReduceTransparency(bool value) async {
+    state = state.copyWith(reduceTransparency: value);
+    await _service.saveReduceTransparency(value);
+  }
+
+  Future<void> setIncreaseContrast(bool value) async {
+    state = state.copyWith(increaseContrast: value);
+    await _service.saveIncreaseContrast(value);
+  }
+
   /// Registra que se acaba de exportar (y guardar) una copia de seguridad:
   /// actualiza [SettingsState.lastBackupAt] y la pref `backup.lastExportAt`.
   /// Llamar DESPUÉS de que `saveTextFile` haya terminado bien.

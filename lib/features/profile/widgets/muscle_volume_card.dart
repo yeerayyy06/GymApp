@@ -9,6 +9,7 @@ import '../../../core/utils/formatters.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/segmented_control.dart';
 import '../../history/providers/history_providers.dart';
+import '../../../shared/accessibility.dart';
 
 /// Tarjeta de volumen por grupo muscular con silueta anatómica (vista
 /// frontal + dorsal) coloreada por intensidad + barras laterales con el
@@ -93,8 +94,13 @@ class _Body extends StatelessWidget {
             children: [
               Expanded(
                 child: TweenAnimationBuilder<double>(
-                  tween: Tween(begin: 0, end: 1),
-                  duration: const Duration(milliseconds: 1100),
+                  tween: Tween(
+                    begin: AppAccessibility.reduceMotionOf(context) ? 1 : 0,
+                    end: 1,
+                  ),
+                  duration: AppAccessibility.reduceMotionOf(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 1100),
                   curve: Curves.easeOutCubic,
                   builder: (context, progress, _) {
                     return CustomPaint(

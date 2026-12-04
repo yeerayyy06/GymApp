@@ -347,6 +347,36 @@ class SettingsScreen extends ConsumerWidget {
         ),
         SliverToBoxAdapter(
           child: GroupedSection(
+            header: 'Accesibilidad',
+            footer: 'Safari no comunica a las apps web estos ajustes de iOS, así que se activan aquí. «Reducir movimiento» de iOS sí se respeta automáticamente.',
+            children: [
+              GroupedTile(
+                icon: Icons.blur_off_rounded,
+                iconColor: AppColors.blue,
+                title: 'Reducir transparencia',
+                subtitle: 'Cambia el cristal por superficies opacas',
+                trailing: Switch.adaptive(
+                  value: settings.reduceTransparency,
+                  activeTrackColor: AppColors.green,
+                  onChanged: notifier.setReduceTransparency,
+                ),
+              ),
+              GroupedTile(
+                icon: Icons.contrast_rounded,
+                iconColor: AppColors.gray,
+                title: 'Aumentar contraste',
+                subtitle: 'Texto secundario y bordes más visibles',
+                trailing: Switch.adaptive(
+                  value: settings.increaseContrast,
+                  activeTrackColor: AppColors.green,
+                  onChanged: notifier.setIncreaseContrast,
+                ),
+              ),
+            ],
+          ),
+        ),
+        SliverToBoxAdapter(
+          child: GroupedSection(
             header: 'Copia de seguridad',
             footer: 'Tus datos solo están en este dispositivo. Guarda una copia en Archivos o iCloud Drive de vez en cuando.',
             children: [

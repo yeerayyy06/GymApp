@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:shimmer/shimmer.dart';
+import '../accessibility.dart';
 
 class Skeleton extends StatelessWidget {
   const Skeleton({
@@ -13,6 +14,7 @@ class Skeleton extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Shimmer.fromColors(
+      enabled: !AppAccessibility.reduceMotionOf(context),
       baseColor: scheme.surfaceContainer,
       highlightColor: scheme.surfaceContainerHigh,
       period: const Duration(milliseconds: 1100),

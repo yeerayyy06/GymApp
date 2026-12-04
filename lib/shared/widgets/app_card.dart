@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/app_theme.dart';
+import '../accessibility.dart';
 
 /// Superficie de contenido: plana, sin bordes ni degradados. El color
 /// y el cristal se reservan para datos y navegación.
@@ -62,7 +63,7 @@ class _AppCardState extends State<AppCard> {
         onTap: widget.onTap,
         onLongPress: widget.onLongPress,
         child: AnimatedScale(
-          scale: _pressed ? 0.985 : 1,
+          scale: _pressed && !AppAccessibility.reduceMotionOf(context) ? 0.985 : 1,
           duration: const Duration(milliseconds: 160),
           curve: Curves.easeOut,
           child: body,
@@ -112,7 +113,7 @@ class CardHeader extends StatelessWidget {
           Text(trailing!, style: text.labelMedium),
         if (showChevron) ...[
           const SizedBox(width: 2),
-          const Icon(Icons.chevron_right_rounded,
+          Icon(Icons.chevron_right_rounded,
               size: 20, color: AppColors.label3),
         ],
       ],
@@ -260,11 +261,13 @@ class SectionTitle extends StatelessWidget {
 
 /// Pequeña etiqueta de estado ("PR", "−5,5 kg"...).
 class Tag extends StatelessWidget {
-  const Tag(this.label, {super.key, this.color = AppColors.label2, this.icon});
+  const Tag(this.label, {super.key, Color? color, this.icon}) : _color = color;
 
   final String label;
-  final Color color;
+  final Color? _color;
   final IconData? icon;
+
+  Color get color => _color ?? AppColors.label2;
 
   @override
   Widget build(BuildContext context) {

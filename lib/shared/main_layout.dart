@@ -12,6 +12,7 @@ import '../features/workout/widgets/workout_accessory.dart';
 import 'shell_insets.dart';
 import 'widgets/dumbbell_icon.dart';
 import 'widgets/liquid_glass.dart';
+import 'accessibility.dart';
 
 const _workoutTab = 1;
 
@@ -153,7 +154,10 @@ class _GlassTabBarState extends State<_GlassTabBar>
   late double _from = widget.currentIndex.toDouble();
   late double _to = widget.currentIndex.toDouble();
 
+  bool _reduceMotion = false;
+
   double get _position {
+    if (_reduceMotion) return _to;
     final t = Curves.easeOutBack.transform(_move.value);
     return _from + (_to - _from) * t;
   }
@@ -177,9 +181,12 @@ class _GlassTabBarState extends State<_GlassTabBar>
   @override
   Widget build(BuildContext context) {
     final accent = Theme.of(context).colorScheme.primary;
+    _reduceMotion = AppAccessibility.reduceMotionOf(context);
     const pad = 5.0;
     return AnimatedContainer(
-      duration: const Duration(milliseconds: 320),
+      duration: _reduceMotion
+          ? Duration.zero
+          : const Duration(milliseconds: 320),
       curve: Curves.easeOutCubic,
       height: widget.height,
       child: LiquidGlass(
@@ -193,8 +200,9 @@ class _GlassTabBarState extends State<_GlassTabBar>
                   animation: _move,
                   builder: (context, _) {
                     // Estiramiento máximo a mitad de recorrido.
-                    final stretch =
-                        1 + 0.32 * math.sin(math.pi * _move.value);
+                    final stretch = _reduceMotion
+                        ? 1.0
+                        : 1 + 0.32 * math.sin(math.pi * _move.value);
                     final w = itemW * stretch;
                     final center = pad + itemW * (_position + 0.5);
                     return Positioned(

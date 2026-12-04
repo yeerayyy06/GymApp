@@ -124,7 +124,7 @@ class _RoutineTile extends ConsumerWidget {
               GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: () => _menu(context, ref),
-                child: const Padding(
+                child: Padding(
                   padding: EdgeInsets.only(left: 12),
                   child: Icon(Icons.more_horiz_rounded, color: AppColors.label2),
                 ),
@@ -186,7 +186,7 @@ class _Empty extends StatelessWidget {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          const Icon(Icons.format_list_bulleted_rounded,
+          Icon(Icons.format_list_bulleted_rounded,
               size: 44, color: AppColors.label3),
           const SizedBox(height: 14),
           Text('Sin rutinas', style: text.titleMedium),

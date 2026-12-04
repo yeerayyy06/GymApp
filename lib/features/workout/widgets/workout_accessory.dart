@@ -14,6 +14,7 @@ import '../../../shared/widgets/liquid_glass.dart';
 import '../providers/rest_timer_provider.dart';
 import '../providers/workout_providers.dart';
 import 'elapsed_timer.dart';
+import '../../../shared/accessibility.dart';
 
 /// Panel de cristal sobre la barra de pestañas (como una Live
 /// Activity): muestra el descanso en curso o, fuera de la pestaña
@@ -60,17 +61,22 @@ class WorkoutAccessory extends ConsumerWidget {
         alignment: Alignment.bottomCenter,
         children: [...previous, ?current],
       ),
-      transitionBuilder: (child, animation) => FadeTransition(
-        opacity: animation,
-        child: SlideTransition(
-          position: Tween(begin: const Offset(0, 0.3), end: Offset.zero)
-              .animate(animation),
-          child: ScaleTransition(
-            scale: Tween(begin: 0.94, end: 1.0).animate(animation),
-            child: child,
-          ),
-        ),
-      ),
+      transitionBuilder: (child, animation) =>
+          AppAccessibility.reduceMotionOf(context)
+          ? FadeTransition(opacity: animation, child: child)
+          : FadeTransition(
+              opacity: animation,
+              child: SlideTransition(
+                position: Tween(
+                  begin: const Offset(0, 0.3),
+                  end: Offset.zero,
+                ).animate(animation),
+                child: ScaleTransition(
+                  scale: Tween(begin: 0.94, end: 1.0).animate(animation),
+                  child: child,
+                ),
+              ),
+            ),
       child: child,
     );
   }
@@ -146,7 +152,9 @@ class _RestTimerPillState extends ConsumerState<_RestTimerPill> {
     final shown = finished ? Duration.zero : remaining;
     final total = math.max(1, config.totalSeconds) * 1000;
     final progress = (1 - shown.inMilliseconds / total).clamp(0.0, 1.0);
-    final accent = finished ? AppColors.green : Theme.of(context).colorScheme.primary;
+    final accent = finished
+        ? AppColors.green
+        : Theme.of(context).colorScheme.primary;
     final text = Theme.of(context).textTheme;
     final secs = (shown.inMilliseconds / 1000).ceil();
     final time =
@@ -184,8 +192,8 @@ class _RestTimerPillState extends ConsumerState<_RestTimerPill> {
                       finished
                           ? 'Descanso terminado'
                           : config.exerciseName == null
-                              ? 'Descanso'
-                              : 'Descanso · ${config.exerciseName}',
+                          ? 'Descanso'
+                          : 'Descanso · ${config.exerciseName}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: text.labelMedium?.copyWith(
@@ -228,7 +236,12 @@ class _RestTimerPillState extends ConsumerState<_RestTimerPill> {
 }
 
 class _RoundAction extends StatelessWidget {
-  const _RoundAction({required this.onTap, this.label, this.icon, this.semantic});
+  const _RoundAction({
+    required this.onTap,
+    this.label,
+    this.icon,
+    this.semantic,
+  });
 
   final VoidCallback onTap;
   final String? label;
@@ -245,7 +258,7 @@ class _RoundAction extends StatelessWidget {
         width: 40,
         height: 40,
         alignment: Alignment.center,
-        decoration: const BoxDecoration(
+        decoration: BoxDecoration(
           color: AppColors.fill2,
           shape: BoxShape.circle,
         ),
@@ -253,7 +266,8 @@ class _RoundAction extends StatelessWidget {
             ? Icon(icon, size: 18, color: AppColors.label)
             : Text(
                 label!,
-                style: Theme.of(context).textTheme.labelMedium?.tabular.copyWith(
+                style: Theme.of(context).textTheme.labelMedium?.tabular
+                    .copyWith(
                       color: AppColors.label,
                       fontWeight: FontWeight.w600,
                     ),
@@ -334,7 +348,7 @@ class _ActiveSessionPill extends StatelessWidget {
                 style: text.titleMedium?.tabular,
               ),
               const SizedBox(width: 4),
-              const Icon(Icons.chevron_right_rounded, color: AppColors.label3),
+              Icon(Icons.chevron_right_rounded, color: AppColors.label3),
             ],
           ),
         ),
@@ -350,7 +364,8 @@ class _LiveDot extends StatefulWidget {
   State<_LiveDot> createState() => _LiveDotState();
 }
 
-class _LiveDotState extends State<_LiveDot> with SingleTickerProviderStateMixin {
+class _LiveDotState extends State<_LiveDot>
+    with SingleTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 1400),
@@ -364,8 +379,13 @@ class _LiveDotState extends State<_LiveDot> with SingleTickerProviderStateMixin 
 
   @override
   Widget build(BuildContext context) {
+    final reduce = AppAccessibility.reduceMotionOf(context);
+    if (reduce && _c.isAnimating) _c.stop();
+    if (!reduce && !_c.isAnimating) _c.repeat(reverse: true);
     return FadeTransition(
-      opacity: Tween(begin: 0.45, end: 1.0).animate(_c),
+      opacity: reduce
+          ? const AlwaysStoppedAnimation(1.0)
+          : Tween(begin: 0.45, end: 1.0).animate(_c),
       child: Container(
         width: 9,
         height: 9,

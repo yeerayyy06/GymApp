@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/app_theme.dart';
+import '../accessibility.dart';
 
 /// Material "Liquid Glass" (iOS 26) para la capa de navegación y
 /// controles: desenfoca y satura lo que hay detrás, añade un tinte,
@@ -23,6 +24,7 @@ class LiquidGlass extends StatelessWidget {
     this.tint = const Color(0x1FFFFFFF),
     this.highlight = 1.0,
     this.shadow = true,
+    this.base = const Color(0x661C1C1E),
   });
 
   final Widget child;
@@ -36,8 +38,31 @@ class LiquidGlass extends StatelessWidget {
   final double highlight;
   final bool shadow;
 
+  /// Capa oscura bajo el tinte (variante "regular" de Apple): mantiene
+  /// legibles iconos y texto cuando pasan por encima de contenido claro.
+  final Color base;
+
   @override
   Widget build(BuildContext context) {
+    if (AppAccessibility.reduceTransparencyOf(context)) {
+      // Reducir transparencia: superficie opaca con borde, sin desenfoque.
+      final opaque = Color.alphaBlend(tint, AppColors.surface2);
+      Widget solid = DecoratedBox(
+        decoration: BoxDecoration(
+          color: opaque,
+          borderRadius: borderRadius,
+          border: Border.all(color: AppColors.separator, width: 1),
+        ),
+        child: Padding(padding: padding, child: child),
+      );
+      if (shadow) {
+        solid = CustomPaint(
+          painter: _OuterShadowPainter(borderRadius: borderRadius),
+          child: solid,
+        );
+      }
+      return solid;
+    }
     Widget glass = ClipRRect(
       borderRadius: borderRadius,
       child: BackdropFilter(
@@ -46,7 +71,11 @@ class LiquidGlass extends StatelessWidget {
           inner: ColorFilter.matrix(_saturationMatrix(saturation)),
         ),
         child: CustomPaint(
-          painter: _GlassFillPainter(borderRadius: borderRadius, tint: tint),
+          painter: _GlassFillPainter(
+            borderRadius: borderRadius,
+            tint: tint,
+            base: base,
+          ),
           foregroundPainter: highlight > 0
               ? _GlassRimPainter(
                   borderRadius: borderRadius,
@@ -80,15 +109,21 @@ class LiquidGlass extends StatelessWidget {
 }
 
 class _GlassFillPainter extends CustomPainter {
-  _GlassFillPainter({required this.borderRadius, required this.tint});
+  _GlassFillPainter({
+    required this.borderRadius,
+    required this.tint,
+    required this.base,
+  });
 
   final BorderRadius borderRadius;
   final Color tint;
+  final Color base;
 
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
     final rrect = borderRadius.toRRect(rect);
+    if (base.a > 0) canvas.drawRRect(rrect, Paint()..color = base);
     canvas.drawRRect(rrect, Paint()..color = tint);
     // Brillo vertical: más luz arriba, ligera sombra abajo (volumen).
     canvas.drawRRect(
@@ -105,7 +140,7 @@ class _GlassFillPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_GlassFillPainter old) =>
-      old.tint != tint || old.borderRadius != borderRadius;
+      old.tint != tint || old.base != base || old.borderRadius != borderRadius;
 }
 
 class _GlassRimPainter extends CustomPainter {
@@ -230,7 +265,9 @@ class _GlassPressState extends State<GlassPress> {
             : null,
         onLongPress: widget.onLongPress,
         child: AnimatedScale(
-          scale: _pressed ? widget.pressedScale : 1,
+          scale: _pressed && !AppAccessibility.reduceMotionOf(context)
+              ? widget.pressedScale
+              : 1,
           duration: Duration(milliseconds: _pressed ? 120 : 320),
           curve: _pressed ? Curves.easeOut : Curves.elasticOut,
           child: AnimatedOpacity(
@@ -331,6 +368,7 @@ class GlassButton extends StatelessWidget {
           tint: prominent
               ? scheme.primary.withValues(alpha: 0.92)
               : const Color(0x24FFFFFF),
+          base: prominent ? const Color(0x00000000) : const Color(0x661C1C1E),
           highlight: prominent ? 0.7 : 1,
           padding: const EdgeInsets.symmetric(horizontal: 22),
           child: content,

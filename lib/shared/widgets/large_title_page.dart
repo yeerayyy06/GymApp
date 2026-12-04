@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../core/app_theme.dart';
 import '../shell_insets.dart';
 import 'liquid_glass.dart';
+import '../accessibility.dart';
 
 /// Página con título grande de iOS: el título vive en el contenido y,
 /// al hacer scroll, aparece en la barra superior con el efecto de
@@ -226,6 +227,20 @@ class _ScrollEdgeEffect extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (AppAccessibility.reduceTransparencyOf(context)) {
+      // Barra opaca con línea separadora, sin desenfoque.
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          color: AppColors.background.withValues(alpha: strength),
+          border: Border(
+            bottom: BorderSide(
+              color: AppColors.separator.withValues(alpha: strength),
+              width: 0.5,
+            ),
+          ),
+        ),
+      );
+    }
     return Stack(
       fit: StackFit.expand,
       children: [

@@ -8,6 +8,7 @@ import 'core/app_theme.dart';
 import 'core/providers/settings_providers.dart';
 import 'core/router/app_router.dart';
 import 'core/services/settings_service.dart';
+import 'shared/accessibility.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -83,9 +84,18 @@ class GymTrackerApp extends ConsumerWidget {
     final accent = ref.watch(
       settingsProvider.select((s) => s.accentColor),
     );
+    final contrast = ref.watch(
+      settingsProvider.select((s) => s.increaseContrast),
+    );
+    final reduceTransparency = ref.watch(
+      settingsProvider.select((s) => s.reduceTransparency),
+    );
     final theme = appearance == AppearanceMode.mono
-        ? AppTheme.mono
-        : AppTheme.colored(AppTheme.systemAccentNamed(accent.name));
+        ? AppTheme.mono(highContrast: contrast)
+        : AppTheme.colored(
+            AppTheme.systemAccentNamed(accent.name),
+            highContrast: contrast,
+          );
     return MaterialApp.router(
       title: 'Gym Tracker',
       theme: theme,
@@ -93,6 +103,33 @@ class GymTrackerApp extends ConsumerWidget {
       locale: const Locale('es', 'ES'),
       supportedLocales: const [Locale('es', 'ES'), Locale('es')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      builder: (context, child) {
+        final reduceMotion = MediaQuery.disableAnimationsOf(context);
+        Widget result = AppAccessibility(
+          reduceMotion: reduceMotion,
+          reduceTransparency: reduceTransparency,
+          child: child ?? const SizedBox.shrink(),
+        );
+        if (reduceMotion) {
+          const fade = FadePageTransitionsBuilder();
+          result = Theme(
+            data: Theme.of(context).copyWith(
+              pageTransitionsTheme: const PageTransitionsTheme(
+                builders: {
+                  TargetPlatform.iOS: fade,
+                  TargetPlatform.android: fade,
+                  TargetPlatform.macOS: fade,
+                  TargetPlatform.linux: fade,
+                  TargetPlatform.windows: fade,
+                  TargetPlatform.fuchsia: fade,
+                },
+              ),
+            ),
+            child: result,
+          );
+        }
+        return result;
+      },
       routerConfig: router,
       debugShowCheckedModeBanner: false,
     );

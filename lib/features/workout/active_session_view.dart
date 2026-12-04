@@ -171,7 +171,7 @@ class ActiveSessionView extends ConsumerWidget {
               padding: const EdgeInsets.fromLTRB(32, 40, 32, 24),
               child: Column(
                 children: [
-                  const Icon(Icons.fitness_center_rounded,
+                  Icon(Icons.fitness_center_rounded,
                       size: 34, color: AppColors.label3),
                   const SizedBox(height: 12),
                   Text('Añade tu primer ejercicio', style: text.titleMedium),

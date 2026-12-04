@@ -134,7 +134,7 @@ class LineChartCard extends StatelessWidget {
           show: true,
           drawVerticalLine: false,
           horizontalInterval: (maxY - minY) / 3,
-          getDrawingHorizontalLine: (_) => const FlLine(
+          getDrawingHorizontalLine: (_) => FlLine(
             color: AppColors.separator,
             strokeWidth: 0.6,
             dashArray: [3, 4],
@@ -197,7 +197,7 @@ class LineChartCard extends StatelessWidget {
                 children: [
                   TextSpan(
                     text: shortDate(d),
-                    style: const TextStyle(
+                    style: TextStyle(
                       color: AppColors.label2,
                       fontWeight: FontWeight.w400,
                       fontSize: 12,

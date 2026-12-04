@@ -153,7 +153,7 @@ class _ArrowButton extends StatelessWidget {
         child: Container(
           width: 32,
           height: 32,
-          decoration: const BoxDecoration(
+          decoration: BoxDecoration(
             color: AppColors.fill4,
             shape: BoxShape.circle,
           ),

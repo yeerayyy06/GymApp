@@ -81,7 +81,7 @@ class WeeklyVolumeChart extends ConsumerWidget {
                           checkToShowHorizontalLine: (v) =>
                               (v - avg).abs() < maxV * 0.005,
                           horizontalInterval: avg > 0 ? avg : null,
-                          getDrawingHorizontalLine: (_) => const FlLine(
+                          getDrawingHorizontalLine: (_) => FlLine(
                             color: AppColors.label3,
                             strokeWidth: 1,
                             dashArray: [4, 4],
@@ -129,7 +129,7 @@ class WeeklyVolumeChart extends ConsumerWidget {
                               children: [
                                 TextSpan(
                                   text: 'Semana del ${shortDate(weeks[group.x])}',
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     color: AppColors.label2,
                                     fontSize: 12,
                                   ),

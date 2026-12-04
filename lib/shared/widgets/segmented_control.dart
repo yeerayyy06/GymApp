@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/app_theme.dart';
+import '../accessibility.dart';
 
 /// Control segmentado de iOS: pista gris y "pastilla" que se desliza.
 class SegmentedControl<T> extends StatelessWidget {
@@ -33,7 +34,9 @@ class SegmentedControl<T> extends StatelessWidget {
           return Stack(
             children: [
               AnimatedPositioned(
-                duration: const Duration(milliseconds: 260),
+                duration: AppAccessibility.reduceMotionOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 260),
                 curve: Curves.easeOutCubic,
                 left: w * index,
                 top: 0,
