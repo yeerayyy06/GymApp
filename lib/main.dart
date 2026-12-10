@@ -8,6 +8,7 @@ import 'core/app_theme.dart';
 import 'core/providers/settings_providers.dart';
 import 'core/router/app_router.dart';
 import 'core/services/settings_service.dart';
+import 'features/workout/widgets/screen_awake_controller.dart';
 import 'shared/accessibility.dart';
 
 void main() async {
@@ -108,7 +109,9 @@ class GymTrackerApp extends ConsumerWidget {
         Widget result = AppAccessibility(
           reduceMotion: reduceMotion,
           reduceTransparency: reduceTransparency,
-          child: child ?? const SizedBox.shrink(),
+          child: ScreenAwakeController(
+            child: child ?? const SizedBox.shrink(),
+          ),
         );
         if (reduceMotion) {
           const fade = FadePageTransitionsBuilder();

@@ -14,6 +14,35 @@ extension AppearanceModeX on AppearanceMode {
 
 enum AccentColor { indigo, violet, green, orange, blue, pink }
 
+/// Cuándo se mantiene la pantalla encendida.
+enum ScreenAwakeMode { off, rest, workout }
+
+extension ScreenAwakeModeX on ScreenAwakeMode {
+  String get label {
+    switch (this) {
+      case ScreenAwakeMode.off:
+        return 'Nunca';
+      case ScreenAwakeMode.rest:
+        return 'En el descanso';
+      case ScreenAwakeMode.workout:
+        return 'Todo el entreno';
+    }
+  }
+
+  /// ¿Toca mantenerla encendida ahora? [resting]: hay un descanso en
+  /// marcha; [training]: hay un entreno en curso.
+  bool keepsScreenOn({required bool resting, required bool training}) {
+    switch (this) {
+      case ScreenAwakeMode.off:
+        return false;
+      case ScreenAwakeMode.rest:
+        return resting;
+      case ScreenAwakeMode.workout:
+        return training || resting;
+    }
+  }
+}
+
 extension AccentColorX on AccentColor {
   Color get seed {
     switch (this) {
@@ -75,6 +104,7 @@ class SettingsState {
     this.lastBackupAt,
     this.reduceTransparency = false,
     this.increaseContrast = false,
+    this.screenAwake = ScreenAwakeMode.rest,
   });
 
   final int defaultRestSeconds;
@@ -99,6 +129,9 @@ class SettingsState {
 
   /// Texto secundario y separadores más visibles.
   final bool increaseContrast;
+
+  /// Pantalla encendida: nunca, durante el descanso o todo el entreno.
+  final ScreenAwakeMode screenAwake;
 
   int restSecondsFor(String? exerciseId) {
     if (exerciseId == null) return defaultRestSeconds;
@@ -132,6 +165,7 @@ class SettingsState {
     DateTime? lastBackupAt,
     bool? reduceTransparency,
     bool? increaseContrast,
+    ScreenAwakeMode? screenAwake,
   }) {
     return SettingsState(
       defaultRestSeconds: defaultRestSeconds ?? this.defaultRestSeconds,
@@ -148,6 +182,7 @@ class SettingsState {
       lastBackupAt: lastBackupAt ?? this.lastBackupAt,
       reduceTransparency: reduceTransparency ?? this.reduceTransparency,
       increaseContrast: increaseContrast ?? this.increaseContrast,
+      screenAwake: screenAwake ?? this.screenAwake,
     );
   }
 }
@@ -167,6 +202,7 @@ class SettingsService {
   static const _appearanceKey = 'settings.appearanceMode';
   static const _reduceTransparencyKey = 'settings.reduceTransparency';
   static const _increaseContrastKey = 'settings.increaseContrast';
+  static const _screenAwakeKey = 'settings.screenAwake';
 
   /// Fecha (ISO-8601 UTC) de la última copia de seguridad exportada. Vive
   /// fuera de `settings.*` a propósito: es un dato de este dispositivo y no
@@ -218,6 +254,10 @@ class SettingsService {
       lastBackupAt: _loadLastBackupAt(),
       reduceTransparency: _prefs.getBool(_reduceTransparencyKey) ?? false,
       increaseContrast: _prefs.getBool(_increaseContrastKey) ?? false,
+      screenAwake: ScreenAwakeMode.values.firstWhere(
+        (m) => m.name == _prefs.getString(_screenAwakeKey),
+        orElse: () => ScreenAwakeMode.rest,
+      ),
     );
   }
 
@@ -227,6 +267,10 @@ class SettingsService {
 
   Future<void> saveIncreaseContrast(bool value) async {
     await _prefs.setBool(_increaseContrastKey, value);
+  }
+
+  Future<void> saveScreenAwake(ScreenAwakeMode mode) async {
+    await _prefs.setString(_screenAwakeKey, mode.name);
   }
 
   DateTime? _loadLastBackupAt() {

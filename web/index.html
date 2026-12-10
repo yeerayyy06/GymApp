@@ -121,6 +121,7 @@
 
       window.addEventListener('flutter-first-frame', function () {
         loaded = true;
+        window.__gymFirstFrame = true;
         splash.classList.add('fade-out');
         setTimeout(function () { splash.remove(); }, 340);
       });
@@ -153,6 +154,44 @@
             'No ha cargado en 25 s. Cierra la app y vuelve a abrirla con conexión.';
         }
       }, 25000);
+    })();
+  </script>
+  <script>
+    // Service worker propio (web/sw.js): lo registra flutter_bootstrap.js
+    // con el hash de la build, después del primer fotograma para no
+    // competir con el arranque.
+    window.gymPwa = (function () {
+      var supported = 'serviceWorker' in navigator;
+
+      function whenStarted(fn) {
+        if (window.__gymFirstFrame) fn();
+        else window.addEventListener('flutter-first-frame', fn, { once: true });
+      }
+
+      return {
+        register: function (version) {
+          if (!supported) return;
+          whenStarted(function () {
+            navigator.serviceWorker
+              .register('sw.js?v=' + encodeURIComponent(version))
+              .catch(function (e) { console.warn('Service worker:', e); });
+            // Lo que se cargó antes de que existiera el service worker
+            // (fuentes, CanvasKit…) se le pasa para que lo guarde.
+            navigator.serviceWorker.ready.then(function (reg) {
+              var urls = performance.getEntriesByType('resource').map(function (e) {
+                return e.name;
+              });
+              if (reg.active) reg.active.postMessage({ type: 'cache-urls', urls: urls });
+            });
+          });
+        },
+        unregister: function () {
+          if (!supported) return;
+          navigator.serviceWorker.getRegistrations().then(function (regs) {
+            regs.forEach(function (r) { r.unregister(); });
+          });
+        },
+      };
     })();
   </script>
   <script src="flutter_bootstrap.js" async></script>

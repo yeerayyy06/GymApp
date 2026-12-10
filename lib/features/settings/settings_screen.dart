@@ -10,6 +10,7 @@ import '../../core/providers/settings_providers.dart';
 import '../../core/services/backup_service.dart';
 import '../../core/services/file_io.dart';
 import '../../core/services/notification_service.dart';
+import '../../core/services/pwa_service.dart';
 import '../../core/services/settings_service.dart';
 import '../../core/utils/formatters.dart';
 import '../../shared/share/share_file.dart';
@@ -188,6 +189,70 @@ class SettingsScreen extends ConsumerWidget {
     }
   }
 
+  void _pickScreenAwake(BuildContext context, WidgetRef ref) {
+    final current = ref.read(settingsProvider).screenAwake;
+    final notifier = ref.read(settingsProvider.notifier);
+    const subtitles = {
+      ScreenAwakeMode.rest: 'Mientras corre la cuenta atrás',
+      ScreenAwakeMode.workout: 'Desde que empiezas hasta que terminas; gasta más batería',
+      ScreenAwakeMode.off: 'Se apaga cuando lo diga el iPhone',
+    };
+    showActionSheet(
+      context,
+      title: 'Pantalla encendida',
+      actions: [
+        for (final mode in const [
+          ScreenAwakeMode.rest,
+          ScreenAwakeMode.workout,
+          ScreenAwakeMode.off,
+        ])
+          SheetAction(
+            label: mode.label,
+            subtitle: subtitles[mode],
+            icon: mode == current ? Icons.check_rounded : null,
+            onSelected: () => notifier.setScreenAwake(mode),
+          ),
+      ],
+    );
+  }
+
+  void _offlineInfo(BuildContext context, OfflineState state) {
+    final body = switch (state) {
+      OfflineState.ready =>
+        'La app está guardada en este dispositivo: se abre aunque no haya '
+            'cobertura en el gimnasio. Con conexión, al abrirla se pone al día '
+            'sola.',
+      OfflineState.preparing =>
+        'Se guarda la primera vez que abres la app con conexión; tarda unos '
+            'segundos. Ábrela con cobertura y vuelve a mirar aquí.',
+      OfflineState.unsupported =>
+        'Este navegador no permite guardar la app para usarla sin conexión. '
+            'En iPhone, ábrela desde Safari y añádela a la pantalla de inicio.',
+    };
+    showGlassSheet<void>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 20, 24, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Uso sin conexión', style: Theme.of(sheetContext).textTheme.titleLarge),
+              const SizedBox(height: 8),
+              Text(body,
+                  style: Theme.of(sheetContext)
+                      .textTheme
+                      .bodyMedium
+                      ?.copyWith(color: AppColors.label2)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   void _storageInfo(BuildContext context, StorageStatus? status) {
     final String body;
     if (status == null) {
@@ -235,6 +300,7 @@ class SettingsScreen extends ConsumerWidget {
     final overrides = settings.exerciseRestSeconds;
     final storage = ref.watch(storageStatusProvider).valueOrNull;
     final hasDemo = ref.watch(hasDemoDataProvider).valueOrNull ?? false;
+    final offline = PwaService.offlineState;
 
     return LargeTitlePage(
       showBack: true,
@@ -262,6 +328,15 @@ class SettingsScreen extends ConsumerWidget {
                       ? (v) => _toggleNotifications(context, ref, v)
                       : null,
                 ),
+              ),
+              GroupedTile(
+                icon: Icons.light_mode_rounded,
+                iconColor: AppColors.orange,
+                title: 'Pantalla encendida',
+                subtitle: PwaService.canKeepScreenOn
+                    ? settings.screenAwake.label
+                    : 'No disponible en este navegador',
+                onTap: () => _pickScreenAwake(context, ref),
               ),
               if (overrides.isNotEmpty)
                 GroupedTile(
@@ -412,6 +487,20 @@ class SettingsScreen extends ConsumerWidget {
                                 ? 'Sin proteger'
                                 : 'Local',
                 onTap: () => _storageInfo(context, storage),
+              ),
+              GroupedTile(
+                icon: offline == OfflineState.ready
+                    ? Icons.download_done_rounded
+                    : Icons.wifi_off_rounded,
+                iconColor:
+                    offline == OfflineState.ready ? AppColors.green : AppColors.gray,
+                title: 'Uso sin conexión',
+                value: switch (offline) {
+                  OfflineState.ready => 'Listo',
+                  OfflineState.preparing => 'Preparando',
+                  OfflineState.unsupported => 'No disponible',
+                },
+                onTap: () => _offlineInfo(context, offline),
               ),
             ],
           ),

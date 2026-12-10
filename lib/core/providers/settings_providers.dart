@@ -101,6 +101,11 @@ class SettingsNotifier extends StateNotifier<SettingsState> {
     await _service.saveIncreaseContrast(value);
   }
 
+  Future<void> setScreenAwake(ScreenAwakeMode mode) async {
+    state = state.copyWith(screenAwake: mode);
+    await _service.saveScreenAwake(mode);
+  }
+
   /// Registra que se acaba de exportar (y guardar) una copia de seguridad:
   /// actualiza [SettingsState.lastBackupAt] y la pref `backup.lastExportAt`.
   /// Llamar DESPUÉS de que `saveTextFile` haya terminado bien.

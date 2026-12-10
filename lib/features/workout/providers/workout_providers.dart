@@ -9,6 +9,7 @@ import '../../../core/providers/id_provider.dart';
 import '../../../core/providers/settings_providers.dart';
 import '../../../core/services/settings_service.dart';
 import '../data/workout_repository.dart';
+import 'rest_timer_provider.dart';
 
 final workoutRepositoryProvider = Provider<WorkoutRepository>((ref) {
   return WorkoutRepository(
@@ -95,3 +96,14 @@ final progressionSuggestionProvider = FutureProvider.autoDispose
 /// Series cuya pregunta de RIR se ha cerrado sin contestar (solo en esta
 /// apertura de la app).
 final dismissedRirPromptsProvider = StateProvider<Set<String>>((_) => {});
+
+/// ¿Hay que mantener la pantalla encendida ahora? Según el ajuste: durante
+/// el descanso o durante todo el entreno.
+final keepScreenOnProvider = Provider<bool>((ref) {
+  final mode = ref.watch(settingsProvider.select((s) => s.screenAwake));
+  final resting = ref.watch(restTimerProvider.select((t) => t != null));
+  final training = ref.watch(
+    activeSessionProvider.select((s) => s.valueOrNull != null),
+  );
+  return mode.keepsScreenOn(resting: resting, training: training);
+});

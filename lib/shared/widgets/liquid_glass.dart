@@ -223,6 +223,7 @@ class GlassPress extends StatefulWidget {
     this.pressedScale = 1.06,
     this.semanticLabel,
     this.haptic = true,
+    this.excludeFromSemantics = false,
   });
 
   final Widget child;
@@ -231,6 +232,10 @@ class GlassPress extends StatefulWidget {
   final double pressedScale;
   final String? semanticLabel;
   final bool haptic;
+
+  /// Sin semántica propia: el contenido expone sus propios botones (p. ej.
+  /// la píldora del descanso, que lleva −15, +15 y saltar dentro).
+  final bool excludeFromSemantics;
 
   @override
   State<GlassPress> createState() => _GlassPressState();
@@ -246,37 +251,40 @@ class _GlassPressState extends State<GlassPress> {
   @override
   Widget build(BuildContext context) {
     final enabled = widget.onTap != null;
+    final detector = GestureDetector(
+      excludeFromSemantics: widget.excludeFromSemantics,
+      behavior: HitTestBehavior.opaque,
+      onTapDown: enabled ? (_) => _set(true) : null,
+      onTapUp: enabled ? (_) => _set(false) : null,
+      onTapCancel: enabled ? () => _set(false) : null,
+      onTap: enabled
+          ? () {
+              if (widget.haptic) HapticFeedback.selectionClick();
+              widget.onTap!();
+            }
+          : null,
+      onLongPress: widget.onLongPress,
+      child: AnimatedScale(
+        scale: _pressed && !AppAccessibility.reduceMotionOf(context)
+            ? widget.pressedScale
+            : 1,
+        duration: Duration(milliseconds: _pressed ? 120 : 320),
+        curve: _pressed ? Curves.easeOut : Curves.elasticOut,
+        child: AnimatedOpacity(
+          opacity: enabled ? 1 : 0.4,
+          duration: const Duration(milliseconds: 150),
+          child: widget.child,
+        ),
+      ),
+    );
+    if (widget.excludeFromSemantics) return detector;
     return Semantics(
       button: true,
       enabled: enabled,
       label: widget.semanticLabel,
       excludeSemantics: widget.semanticLabel != null,
       onTap: widget.semanticLabel != null ? widget.onTap : null,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTapDown: enabled ? (_) => _set(true) : null,
-        onTapUp: enabled ? (_) => _set(false) : null,
-        onTapCancel: enabled ? () => _set(false) : null,
-        onTap: enabled
-            ? () {
-                if (widget.haptic) HapticFeedback.selectionClick();
-                widget.onTap!();
-              }
-            : null,
-        onLongPress: widget.onLongPress,
-        child: AnimatedScale(
-          scale: _pressed && !AppAccessibility.reduceMotionOf(context)
-              ? widget.pressedScale
-              : 1,
-          duration: Duration(milliseconds: _pressed ? 120 : 320),
-          curve: _pressed ? Curves.easeOut : Curves.elasticOut,
-          child: AnimatedOpacity(
-            opacity: enabled ? 1 : 0.4,
-            duration: const Duration(milliseconds: 150),
-            child: widget.child,
-          ),
-        ),
-      ),
+      child: detector,
     );
   }
 }

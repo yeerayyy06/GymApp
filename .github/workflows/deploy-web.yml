@@ -57,8 +57,12 @@ jobs:
           curl -L --fail -o web/sqlite3.wasm \
             "https://github.com/simolus3/sqlite3.dart/releases/download/sqlite3-${VERSION}/sqlite3.wasm"
 
+      # --web-content-hash: nombres con hash y precache_manifest.json para el
+      # service worker propio (web/sw.js, modo sin conexión).
+      # --no-web-resources-cdn: CanvasKit desde la propia web y no desde el CDN
+      # de Google, para poder guardarlo y arrancar sin conexión.
       - name: Build web release
-        run: flutter build web --release --base-href "/GymApp/"
+        run: flutter build web --release --base-href "/GymApp/" --no-web-resources-cdn --web-content-hash
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

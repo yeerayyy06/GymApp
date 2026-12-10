@@ -160,10 +160,17 @@ class _RestTimerPillState extends ConsumerState<_RestTimerPill> {
     final time =
         '${(secs ~/ 60).toString().padLeft(2, '0')}:${(secs % 60).toString().padLeft(2, '0')}';
 
+    final title = finished
+        ? 'Descanso terminado'
+        : config.exerciseName == null
+        ? 'Descanso'
+        : 'Descanso · ${config.exerciseName}';
+    // La píldora entera abre el entreno, pero lleva botones dentro: cada
+    // parte expone su propia semántica (si no, VoiceOver no los ve).
     return GlassPress(
       onTap: widget.onOpen,
       pressedScale: 1.02,
-      semanticLabel: 'Descanso $time',
+      excludeFromSemantics: true,
       child: SizedBox(
         height: WorkoutAccessory.height,
         child: LiquidGlass(
@@ -171,43 +178,59 @@ class _RestTimerPillState extends ConsumerState<_RestTimerPill> {
           padding: const EdgeInsets.fromLTRB(10, 0, 10, 0),
           child: Row(
             children: [
-              SizedBox.square(
-                dimension: 42,
-                child: CustomPaint(
-                  painter: _RingPainter(progress: progress, color: accent),
-                  child: Icon(
-                    finished ? Icons.check_rounded : Icons.timer_outlined,
-                    size: 19,
-                    color: accent,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
               Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      finished
-                          ? 'Descanso terminado'
-                          : config.exerciseName == null
-                          ? 'Descanso'
-                          : 'Descanso · ${config.exerciseName}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: text.labelMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
+                child: Semantics(
+                  button: true,
+                  label: finished ? title : '$title, $time',
+                  hint: 'Volver al entrenamiento',
+                  excludeSemantics: true,
+                  onTap: widget.onOpen,
+                  child: Row(
+                    children: [
+                      SizedBox.square(
+                        dimension: 42,
+                        child: CustomPaint(
+                          painter: _RingPainter(
+                            progress: progress,
+                            color: accent,
+                          ),
+                          child: Icon(
+                            finished
+                                ? Icons.check_rounded
+                                : Icons.timer_outlined,
+                            size: 19,
+                            color: accent,
+                          ),
+                        ),
                       ),
-                    ),
-                    Text(
-                      time,
-                      style: text.headlineSmall?.copyWith(
-                        height: 1.1,
-                        color: finished ? AppColors.green : AppColors.label,
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: text.labelMedium?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            Text(
+                              time,
+                              style: text.headlineSmall?.copyWith(
+                                height: 1.1,
+                                color: finished
+                                    ? AppColors.green
+                                    : AppColors.label,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
               _RoundAction(
