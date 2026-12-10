@@ -50,6 +50,22 @@ class SettingsNotifier extends StateNotifier<SettingsState> {
     await _service.saveExerciseRestSeconds(exerciseId, seconds);
   }
 
+  /// Fija (o con null quita) el salto de peso de un ejercicio, en kg.
+  Future<void> setExerciseIncrementKg(String exerciseId, double? kg) async {
+    final grams = kg == null ? null : (kg * 1000).round();
+    final map = Map<String, int>.from(state.exerciseIncrementGrams);
+    if (grams == null || grams <= 0) {
+      map.remove(exerciseId);
+    } else {
+      map[exerciseId] = grams;
+    }
+    state = state.copyWith(exerciseIncrementGrams: map);
+    await _service.saveExerciseIncrementGrams(
+      exerciseId,
+      grams == null || grams <= 0 ? null : grams,
+    );
+  }
+
   Future<void> setWeightUnit(WeightUnit unit) async {
     state = state.copyWith(weightUnit: unit);
     await _service.saveWeightUnit(unit);

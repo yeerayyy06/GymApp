@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../domain/progression.dart';
+
 enum WeightUnit { kg, lbs }
 
 enum AppearanceMode { mono, color }
@@ -48,11 +50,23 @@ extension AccentColorX on AccentColor {
   }
 }
 
+/// Salto de peso (kg) de la doble progresión: el elegido a mano
+/// ([customGrams]) o, si no hay, el del material en la unidad [unit].
+double resolveIncrementKg({
+  int? customGrams,
+  String? equipment,
+  required WeightUnit unit,
+}) {
+  if (customGrams != null && customGrams > 0) return customGrams / 1000;
+  return defaultIncrementKg(equipment, pounds: unit == WeightUnit.lbs);
+}
+
 @immutable
 class SettingsState {
   const SettingsState({
     this.defaultRestSeconds = 90,
     this.exerciseRestSeconds = const <String, int>{},
+    this.exerciseIncrementGrams = const <String, int>{},
     this.weightUnit = WeightUnit.kg,
     this.hasCompletedOnboarding = false,
     this.restNotificationsEnabled = false,
@@ -65,6 +79,11 @@ class SettingsState {
 
   final int defaultRestSeconds;
   final Map<String, int> exerciseRestSeconds;
+
+  /// Salto de peso elegido a mano por ejercicio, en gramos (entero para
+  /// que sobreviva igual a la web y a las copias de seguridad).
+  final Map<String, int> exerciseIncrementGrams;
+
   final WeightUnit weightUnit;
   final bool hasCompletedOnboarding;
   final bool restNotificationsEnabled;
@@ -89,9 +108,22 @@ class SettingsState {
   bool hasCustomRest(String exerciseId) =>
       exerciseRestSeconds.containsKey(exerciseId);
 
+  /// Salto de peso (kg) de la doble progresión para un ejercicio: el
+  /// elegido a mano o el de su material.
+  double incrementKgFor(String exerciseId, String? equipment) =>
+      resolveIncrementKg(
+        customGrams: exerciseIncrementGrams[exerciseId],
+        equipment: equipment,
+        unit: weightUnit,
+      );
+
+  bool hasCustomIncrement(String exerciseId) =>
+      exerciseIncrementGrams.containsKey(exerciseId);
+
   SettingsState copyWith({
     int? defaultRestSeconds,
     Map<String, int>? exerciseRestSeconds,
+    Map<String, int>? exerciseIncrementGrams,
     WeightUnit? weightUnit,
     bool? hasCompletedOnboarding,
     bool? restNotificationsEnabled,
@@ -104,6 +136,8 @@ class SettingsState {
     return SettingsState(
       defaultRestSeconds: defaultRestSeconds ?? this.defaultRestSeconds,
       exerciseRestSeconds: exerciseRestSeconds ?? this.exerciseRestSeconds,
+      exerciseIncrementGrams:
+          exerciseIncrementGrams ?? this.exerciseIncrementGrams,
       weightUnit: weightUnit ?? this.weightUnit,
       hasCompletedOnboarding:
           hasCompletedOnboarding ?? this.hasCompletedOnboarding,
@@ -125,6 +159,7 @@ class SettingsService {
 
   static const _defaultRestKey = 'settings.defaultRestSeconds';
   static const _exerciseRestPrefix = 'settings.restForExercise.';
+  static const _exerciseIncrementPrefix = 'settings.incrementForExercise.';
   static const _weightUnitKey = 'settings.weightUnit';
   static const _onboardingKey = 'settings.hasCompletedOnboarding';
   static const _restNotifyKey = 'settings.restNotificationsEnabled';
@@ -147,11 +182,16 @@ class SettingsService {
       orElse: () => WeightUnit.kg,
     );
     final perExercise = <String, int>{};
+    final increments = <String, int>{};
     for (final key in _prefs.getKeys()) {
       if (key.startsWith(_exerciseRestPrefix)) {
         final exerciseId = key.substring(_exerciseRestPrefix.length);
         final value = _prefs.getInt(key);
         if (value != null) perExercise[exerciseId] = value;
+      } else if (key.startsWith(_exerciseIncrementPrefix)) {
+        final exerciseId = key.substring(_exerciseIncrementPrefix.length);
+        final value = _prefs.getInt(key);
+        if (value != null && value > 0) increments[exerciseId] = value;
       }
     }
     final accentName =
@@ -169,6 +209,7 @@ class SettingsService {
     return SettingsState(
       defaultRestSeconds: defaultRest,
       exerciseRestSeconds: perExercise,
+      exerciseIncrementGrams: increments,
       weightUnit: unit,
       hasCompletedOnboarding: _prefs.getBool(_onboardingKey) ?? false,
       restNotificationsEnabled: _prefs.getBool(_restNotifyKey) ?? false,
@@ -224,6 +265,18 @@ class SettingsService {
       await _prefs.remove(key);
     } else {
       await _prefs.setInt(key, seconds);
+    }
+  }
+
+  Future<void> saveExerciseIncrementGrams(
+    String exerciseId,
+    int? grams,
+  ) async {
+    final key = '$_exerciseIncrementPrefix$exerciseId';
+    if (grams == null) {
+      await _prefs.remove(key);
+    } else {
+      await _prefs.setInt(key, grams);
     }
   }
 

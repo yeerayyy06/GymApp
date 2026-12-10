@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gym_tracker/core/database/app_database.dart';
+import 'package:gym_tracker/core/domain/progression.dart';
 import 'package:gym_tracker/features/history/data/history_repository.dart';
 import 'package:gym_tracker/features/routines/data/routine_models.dart';
 import 'package:gym_tracker/features/routines/data/routine_repository.dart';
@@ -85,8 +86,8 @@ void main() {
       expect(await workout.countIncompleteSets(session.id), 5);
     });
 
-    test('precarga la i-ésima serie de trabajo de la última vez (o la última)',
-        () async {
+    test('precarga desde la i-ésima serie de trabajo de la última vez (o la '
+        'última), con +1 rep de la doble progresión', () async {
       // Más antigua: no debe usarse.
       await fx.workout(DateTime(2026, 11, 20, 18), bench, [
         [50, 10],
@@ -114,9 +115,10 @@ void main() {
       final session = await workout.startSessionFromRoutine(await pushRoutine());
       final logged = await fx.liveLogged(session.id);
       final benchSets = await fx.liveSets(logged[0].id);
+      // Rango 8–12 sin llegar al tope: mismo peso y una rep más.
       expect(
         benchSets.map((s) => (s.setNumber, s.weightKg, s.reps, s.isWarmup)),
-        [(1, 60.0, 8, false), (2, 62.5, 6, false), (3, 62.5, 6, false)],
+        [(1, 60.0, 9, false), (2, 62.5, 7, false), (3, 62.5, 7, false)],
       );
       expect(benchSets.every((s) => !s.isCompleted && s.completedAt == null),
           isTrue);
@@ -124,6 +126,99 @@ void main() {
       final squatSets = await fx.liveSets(logged[1].id);
       expect(squatSets.map((s) => (s.weightKg, s.reps)), [(0.0, 5), (0.0, 5)]);
     });
+  });
+
+  group('doble progresión al empezar la rutina', () {
+    Future<void> lastBench(List<int> reps, {double? lastRpe}) async {
+      final s = await fx.session(DateTime(2026, 11, 27, 18));
+      final l = await fx.logged(s, bench);
+      for (var i = 0; i < reps.length; i++) {
+        await fx.set(l, i + 1, 60, reps[i],
+            rpe: i == reps.length - 1 ? lastRpe : null);
+      }
+    }
+
+    Future<List<(double, int)>> benchDrafts({IncrementResolver? inc}) async {
+      final session = await workout.startSessionFromRoutine(
+        await pushRoutine(),
+        incrementKgFor: inc,
+      );
+      final logged = await fx.liveLogged(session.id);
+      return [
+        for (final s in await fx.liveSets(logged[0].id)) (s.weightKg, s.reps),
+      ];
+    }
+
+    test('todas al tope del rango: sube 2,5 kg y vuelve al mínimo', () async {
+      await lastBench([12, 12, 12]);
+      expect(await benchDrafts(), [(62.5, 8), (62.5, 8), (62.5, 8)]);
+    });
+
+    test('la última serie al fallo frena la subida', () async {
+      await lastBench([12, 12, 12], lastRpe: 10);
+      expect(await benchDrafts(), [(60.0, 12), (60.0, 12), (60.0, 12)]);
+    });
+
+    test('el salto lo decide quien llama (ajustes)', () async {
+      await lastBench([12, 12, 12]);
+      expect(await benchDrafts(inc: (_) => 5),
+          [(65.0, 8), (65.0, 8), (65.0, 8)]);
+    });
+
+    test('suggestionFor coincide con lo precargado', () async {
+      await lastBench([12, 11, 10], lastRpe: 7);
+      final session = await workout.startSessionFromRoutine(await pushRoutine());
+      final re = await workout.routineExerciseInSession(session.id, bench);
+      final s = await workout.suggestionFor(re!, excludingSessionId: session.id);
+      expect(s!.advice, ProgressionAdvice.increaseByReserve);
+      final logged = await fx.liveLogged(session.id);
+      final drafts = await fx.liveSets(logged[0].id);
+      expect([for (final d in drafts) (d.weightKg, d.reps)], [
+        for (var i = 0; i < 3; i++) (s.targetFor(i).weightKg, s.targetFor(i).reps),
+      ]);
+    });
+
+    test('quitar y volver a añadir un ejercicio de la rutina recupera el '
+        'objetivo y las series de la rutina', () async {
+      await lastBench([12, 12]);
+      final session = await workout.startSessionFromRoutine(await pushRoutine());
+      final first = (await fx.liveLogged(session.id))[0];
+      await workout.removeLoggedExercise(first.id);
+      final again = await workout.addLoggedExercise(
+        sessionId: session.id,
+        exerciseId: bench,
+      );
+      final sets = await fx.liveSets(again.id);
+      expect([for (final s in sets) (s.weightKg, s.reps, s.isCompleted)],
+          [(62.5, 8, false), (62.5, 8, false), (62.5, 8, false)]);
+    });
+
+    test('fuera de una rutina no hay objetivo', () async {
+      await lastBench([12, 12]);
+      final session = await workout.startSession();
+      expect(await workout.routineExerciseInSession(session.id, bench), isNull);
+      final logged = await workout.addLoggedExercise(
+        sessionId: session.id,
+        exerciseId: bench,
+      );
+      // Replica la última vez tal cual.
+      expect(
+          [for (final s in await fx.liveSets(logged.id)) (s.weightKg, s.reps)],
+          [(60.0, 12), (60.0, 12)]);
+    });
+  });
+
+  test('updateSetRpe guarda y borra el esfuerzo de la serie', () async {
+    final session = await workout.startSession();
+    final logged = await workout.addLoggedExercise(
+      sessionId: session.id,
+      exerciseId: squat,
+    );
+    final set = (await fx.liveSets(logged.id)).single;
+    await workout.updateSetRpe(set.id, rpeFromRir(2));
+    expect((await fx.liveSets(logged.id)).single.rpe, 8);
+    await workout.updateSetRpe(set.id, null);
+    expect((await fx.liveSets(logged.id)).single.rpe, isNull);
   });
 
   group('ciclo de vida de las series borrador', () {
@@ -167,7 +262,7 @@ void main() {
       expect(benchSets[0].isCompleted, isTrue);
       expect(benchSets[0].completedAt, clock.now);
       expect(benchSets[0].weightKg, 65);
-      expect(benchSets[0].reps, 8); // no se tocó
+      expect(benchSets[0].reps, 9); // no se tocó (8 + 1 de objetivo)
       expect(benchSets[1].reps, 7);
       expect(benchSets[1].weightKg, 60); // no se tocó
       expect(benchSets[1].isCompleted, isFalse);
@@ -176,7 +271,7 @@ void main() {
       expect(await workout.countIncompleteSets(session.id), 5);
       final live = await workout.watchSessionLiveStats(session.id).first;
       expect(live.completedSets, 2); // la de trabajo + el calentamiento
-      expect(live.volumeKg, 65 * 8); // sin calentamiento ni borradores
+      expect(live.volumeKg, 65 * 9); // sin calentamiento ni borradores
       expect(live.exerciseCount, 2);
       expect(live.totalSets, 7);
       expect(live.incompleteSets, 5);
@@ -192,7 +287,7 @@ void main() {
       final kept = await fx.liveSets(benchLogged);
       expect(
         kept.map((s) => (s.setNumber, s.weightKg, s.reps, s.isWarmup)),
-        [(1, 65.0, 8, false), (2, 30.0, 10, true)],
+        [(1, 65.0, 9, false), (2, 30.0, 10, true)],
       );
       // La sentadilla se quedó sin series completadas: fuera.
       expect((await fx.liveLogged(session.id)).map((l) => l.id), [benchLogged]);
@@ -203,7 +298,7 @@ void main() {
       final summaries = await history.watchSessionSummaries().first;
       final summary = summaries.firstWhere((s) => s.session.id == session.id);
       expect(summary.totalSets, 2);
-      expect(summary.totalVolumeKg, 65 * 8);
+      expect(summary.totalVolumeKg, 65 * 9);
       expect(summary.totalExercises, 1);
     });
 

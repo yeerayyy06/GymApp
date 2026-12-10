@@ -248,9 +248,10 @@ class _RoutineCard extends ConsumerWidget {
             style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
             onPressed: () async {
               ref.read(restTimerProvider.notifier).skip();
-              await ref
-                  .read(workoutRepositoryProvider)
-                  .startSessionFromRoutine(routine.routine.id);
+              await ref.read(workoutRepositoryProvider).startSessionFromRoutine(
+                    routine.routine.id,
+                    incrementKgFor: ref.read(incrementResolverProvider),
+                  );
             },
             child: const Text('Empezar rutina'),
           ),

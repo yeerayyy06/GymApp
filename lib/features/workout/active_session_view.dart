@@ -74,6 +74,7 @@ class ActiveSessionView extends ConsumerWidget {
     await ref.read(workoutRepositoryProvider).addLoggedExercise(
           sessionId: session.id,
           exerciseId: picked.id,
+          incrementKgFor: ref.read(incrementResolverProvider),
         );
   }
 

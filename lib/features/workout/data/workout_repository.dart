@@ -6,9 +6,24 @@ import '../../../core/database/app_database.dart';
 import '../../../core/database/queries/previous_performance.dart';
 import '../../../core/domain/catalog_source.dart';
 import '../../../core/domain/muscle_group.dart';
+import '../../../core/domain/progression.dart';
 import '../../../core/domain/set_metrics.dart';
 import '../../../core/providers/clock_provider.dart';
 import '../../../core/providers/id_provider.dart';
+
+/// Salto de peso (kg) de la doble progresión para un ejercicio. Lo decide
+/// quien llama (ajustes del usuario); por defecto, según el material.
+typedef IncrementResolver = double Function(ExerciseRow exercise);
+
+double _defaultIncrement(ExerciseRow exercise) =>
+    defaultIncrementKg(exercise.equipment);
+
+/// Series de trabajo completadas como entrada de [suggestProgression].
+List<ProgressionSet> progressionSetsOf(Iterable<LoggedSetRow> sets) => [
+      for (final s in sets)
+        if (s.isCompleted && !s.isWarmup)
+          (weightKg: s.weightKg, reps: s.reps, rpe: s.rpe),
+    ];
 
 class LoggedExerciseWithDetails {
   const LoggedExerciseWithDetails({
@@ -150,11 +165,15 @@ class WorkoutRepository {
   /// Empieza una sesión con los ejercicios del primer día de la rutina.
   ///
   /// Por cada ejercicio crea `targetSets` series borrador (incompletas)
-  /// precargadas con lo que se hizo la última vez: la serie i toma
-  /// peso/reps de la i-ésima serie de trabajo completada de la última sesión
-  /// terminada con ese ejercicio; si había menos, de la última; si nunca se
-  /// ha hecho, 0 kg y `targetRepsMin` reps.
-  Future<WorkoutSessionRow> startSessionFromRoutine(String routineId) {
+  /// precargadas con el objetivo de la doble progresión
+  /// ([suggestProgression]) calculado sobre la última sesión terminada con
+  /// ese ejercicio: la serie i parte de la i-ésima serie de trabajo de
+  /// entonces (si había menos, de la última). Si nunca se ha hecho, 0 kg y
+  /// `targetRepsMin` reps.
+  Future<WorkoutSessionRow> startSessionFromRoutine(
+    String routineId, {
+    IncrementResolver? incrementKgFor,
+  }) {
     return _db.transaction(() async {
       final day = await (_db.select(_db.routineDays)
             ..where((t) =>
@@ -194,24 +213,13 @@ class WorkoutRepository {
                   updatedAt: now,
                 ),
               );
-          final previous = await _previousWorkingSets(
-            re.exerciseId,
+          await _insertRoutineDrafts(
+            loggedExerciseId: loggedId,
+            routineExercise: re,
             excludingSessionId: sessionId,
+            incrementKgFor: incrementKgFor,
+            now: now,
           );
-          final count = math.max(0, re.targetSets);
-          for (var s = 0; s < count; s++) {
-            final source = previous.isEmpty
-                ? null
-                : previous[math.min(s, previous.length - 1)];
-            await _insertSet(
-              loggedExerciseId: loggedId,
-              setNumber: s + 1,
-              weightKg: source?.weightKg ?? 0,
-              reps: source?.reps ?? re.targetRepsMin,
-              isCompleted: false,
-              now: now,
-            );
-          }
         }
       }
 
@@ -461,13 +469,17 @@ class WorkoutRepository {
         );
   }
 
-  /// Añade un ejercicio al final de la sesión con series borrador que
-  /// replican las series de trabajo completadas de la última sesión
-  /// terminada en la que se hizo (como mucho [maxPrefilledSets]). Si nunca
-  /// se ha hecho, una serie vacía (0 kg, 0 reps).
+  /// Añade un ejercicio al final de la sesión.
+  ///
+  /// Si la sesión viene de una rutina que incluye el ejercicio, se precarga
+  /// igual que al empezarla (objetivo de la doble progresión). Si no, series
+  /// borrador que replican las series de trabajo completadas de la última
+  /// sesión terminada en la que se hizo (como mucho [maxPrefilledSets]); si
+  /// nunca se ha hecho, una serie vacía (0 kg, 0 reps).
   Future<LoggedExerciseRow> addLoggedExercise({
     required String sessionId,
     required String exerciseId,
+    IncrementResolver? incrementKgFor,
   }) {
     return _db.transaction(() async {
       final now = _clock();
@@ -489,6 +501,21 @@ class WorkoutRepository {
               updatedAt: now,
             ),
           );
+
+      final routineExercise =
+          await routineExerciseInSession(sessionId, exerciseId);
+      if (routineExercise != null && routineExercise.targetSets > 0) {
+        await _insertRoutineDrafts(
+          loggedExerciseId: id,
+          routineExercise: routineExercise,
+          excludingSessionId: sessionId,
+          incrementKgFor: incrementKgFor,
+          now: now,
+        );
+        return (_db.select(_db.loggedExercises)
+              ..where((t) => t.id.equals(id)))
+            .getSingle();
+      }
 
       final previous = await _previousWorkingSets(
         exerciseId,
@@ -721,7 +748,102 @@ class WorkoutRepository {
     });
   }
 
+  /// Guarda el esfuerzo de una serie como RPE (RIR = 10 − RPE); null lo
+  /// borra.
+  Future<void> updateSetRpe(String setId, double? rpe) async {
+    await (_db.update(_db.loggedSets)..where((t) => t.id.equals(setId)))
+        .write(
+      LoggedSetsCompanion(rpe: Value(rpe), updatedAt: Value(_clock())),
+    );
+  }
+
+  /// Objetivo de la doble progresión para un ejercicio de rutina, según la
+  /// última sesión terminada con él (null si nunca se ha hecho).
+  Future<ProgressionSuggestion?> suggestionFor(
+    RoutineExerciseRow routineExercise, {
+    String? excludingSessionId,
+    IncrementResolver? incrementKgFor,
+  }) async {
+    final previous = await _previousWorkingSets(
+      routineExercise.exerciseId,
+      excludingSessionId: excludingSessionId,
+    );
+    return _suggestion(routineExercise, previous, incrementKgFor);
+  }
+
   // ─── Internos ──────────────────────────────────────────────────────────
+
+  Future<ProgressionSuggestion?> _suggestion(
+    RoutineExerciseRow re,
+    List<LoggedSetRow> previous,
+    IncrementResolver? incrementKgFor,
+  ) async {
+    if (previous.isEmpty) return null;
+    final exercise = await (_db.select(_db.exercises)
+          ..where((t) => t.id.equals(re.exerciseId)))
+        .getSingleOrNull();
+    final increment = exercise == null
+        ? defaultIncrementKg(null)
+        : (incrementKgFor ?? _defaultIncrement)(exercise);
+    return suggestProgression(
+      previous: progressionSetsOf(previous),
+      repsMin: re.targetRepsMin,
+      repsMax: re.targetRepsMax,
+      incrementKg: increment,
+    );
+  }
+
+  /// Series borrador de un ejercicio de rutina: `targetSets` series con el
+  /// objetivo de la doble progresión (o lo de la última vez, o 0 kg ×
+  /// `targetRepsMin` si nunca se ha hecho).
+  Future<void> _insertRoutineDrafts({
+    required String loggedExerciseId,
+    required RoutineExerciseRow routineExercise,
+    required String excludingSessionId,
+    required IncrementResolver? incrementKgFor,
+    required DateTime now,
+  }) async {
+    final re = routineExercise;
+    final previous = await _previousWorkingSets(
+      re.exerciseId,
+      excludingSessionId: excludingSessionId,
+    );
+    final suggestion = await _suggestion(re, previous, incrementKgFor);
+    final count = math.max(0, re.targetSets);
+    for (var s = 0; s < count; s++) {
+      final target = suggestion?.targetFor(s);
+      final source =
+          previous.isEmpty ? null : previous[math.min(s, previous.length - 1)];
+      await _insertSet(
+        loggedExerciseId: loggedExerciseId,
+        setNumber: s + 1,
+        weightKg: target?.weightKg ?? source?.weightKg ?? 0,
+        reps: target?.reps ?? source?.reps ?? re.targetRepsMin,
+        isCompleted: false,
+        now: now,
+      );
+    }
+  }
+
+  /// El ejercicio de la rutina de la que viene la sesión, si lo incluye.
+  Future<RoutineExerciseRow?> routineExerciseInSession(
+    String sessionId,
+    String exerciseId,
+  ) async {
+    final session = await (_db.select(_db.workoutSessions)
+          ..where((t) => t.id.equals(sessionId)))
+        .getSingleOrNull();
+    final dayId = session?.routineDayId;
+    if (dayId == null) return null;
+    return (_db.select(_db.routineExercises)
+          ..where((t) =>
+              t.routineDayId.equals(dayId) &
+              t.exerciseId.equals(exerciseId) &
+              t.deletedAt.isNull())
+          ..orderBy([(t) => OrderingTerm.asc(t.orderInDay)])
+          ..limit(1))
+        .getSingleOrNull();
+  }
 
   Future<String> _insertSet({
     required String loggedExerciseId,

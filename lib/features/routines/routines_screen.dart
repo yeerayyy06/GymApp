@@ -101,9 +101,10 @@ class _RoutineTile extends ConsumerWidget {
 
   Future<void> _start(BuildContext context, WidgetRef ref) async {
     ref.read(restTimerProvider.notifier).skip();
-    await ref
-        .read(workoutRepositoryProvider)
-        .startSessionFromRoutine(routine.routine.id);
+    await ref.read(workoutRepositoryProvider).startSessionFromRoutine(
+          routine.routine.id,
+          incrementKgFor: ref.read(incrementResolverProvider),
+        );
     if (context.mounted) context.pop();
   }
 

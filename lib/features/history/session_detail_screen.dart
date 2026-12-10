@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/app_theme.dart';
 import '../../core/database/app_database.dart';
+import '../../core/domain/progression.dart';
 import '../../core/providers/settings_providers.dart';
 import '../../core/router/app_router.dart';
 import '../../core/services/settings_service.dart';
@@ -311,7 +312,7 @@ class _SetLine extends StatelessWidget {
                   ),
                   if (set.rpe != null)
                     TextSpan(
-                      text: '   RPE ${decimal(set.rpe!)}',
+                      text: '   RIR ${formatRir(set.rpe!)}',
                       style: text.labelMedium,
                     ),
                 ],

@@ -13,17 +13,26 @@ extension WeightUnitFormat on WeightUnit {
 }
 
 /// Formatea un peso (almacenado siempre en kg) en la unidad indicada,
-/// con o sin sufijo " kg" / " lb".
+/// con o sin sufijo " kg" / " lb". Un decimal, salvo cuartos de disco
+/// (61,25 / 61,75), que se muestran enteros para no redondearlos al editar.
 String formatWeight(
   double kg,
   WeightUnit unit, {
   bool includeUnit = true,
 }) {
-  final v = unit.fromKg(kg);
-  final s = _es(v == v.roundToDouble()
-      ? v.toStringAsFixed(0)
-      : v.toStringAsFixed(1));
+  final s = _number(unit.fromKg(kg));
   return includeUnit ? '$s ${unit.label}' : s;
+}
+
+String _number(double v) {
+  final hundredths = (v * 100).round();
+  if (hundredths % 25 == 0 && hundredths % 10 != 0) {
+    return _es((hundredths / 100).toStringAsFixed(2));
+  }
+  final tenths = (v * 10).round();
+  return tenths % 10 == 0
+      ? '${tenths ~/ 10}'
+      : _es((tenths / 10).toStringAsFixed(1));
 }
 
 /// Separador decimal español: "72,5".

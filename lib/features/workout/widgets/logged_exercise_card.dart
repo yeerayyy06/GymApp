@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/app_theme.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/domain/pr.dart';
+import '../../../core/domain/progression.dart';
 import '../../../core/providers/settings_providers.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/services/audio_service.dart';
@@ -23,7 +24,31 @@ import '../data/workout_repository.dart';
 import '../providers/rest_timer_provider.dart';
 import '../providers/workout_providers.dart';
 import 'plate_calculator_dialog.dart';
+import 'progression_widgets.dart';
 import 'record_toast.dart';
+
+/// La serie "anterior" de cada fila, como en Strong: calentamientos con
+/// calentamientos y series de trabajo con series de trabajo, por orden.
+List<LoggedSetRow?> alignPreviousSets(
+  List<LoggedSetRow> sets,
+  List<LoggedSetRow> previous,
+) {
+  final warmups = [for (final s in previous) if (s.isWarmup) s];
+  final working = [for (final s in previous) if (!s.isWarmup) s];
+  var w = 0;
+  var k = 0;
+  final out = <LoggedSetRow?>[];
+  for (final s in sets) {
+    if (s.isWarmup) {
+      out.add(w < warmups.length ? warmups[w] : null);
+      w++;
+    } else {
+      out.add(k < working.length ? working[k] : null);
+      k++;
+    }
+  }
+  return out;
+}
 
 /// Ejercicio de la sesión activa con su tabla de series al estilo
 /// Strong/Hevy: SERIE · ANTERIOR · KG · REPS · ✓. Cada fila se guarda al
@@ -52,9 +77,18 @@ class LoggedExerciseCard extends ConsumerWidget {
           (exerciseId: entry.exercise.id, excludingSessionId: entry.logged.sessionId),
         ))
         .valueOrNull;
-    final prevSets = prev?.sets ?? const <LoggedSetRow>[];
+    final previousByRow = alignPreviousSets(sets, prev?.sets ?? const <LoggedSetRow>[]);
     final records = ref.watch(prEventsProvider).valueOrNull ?? const {};
     final rest = settings.restSecondsFor(entry.exercise.id);
+    final suggestion = ref.watch(progressionSuggestionProvider(_progressionKey)).valueOrNull;
+    LoggedSetRow? lastWorking;
+    for (final s in sets) {
+      if (!s.isWarmup) lastWorking = s;
+    }
+    final dismissed = ref.watch(dismissedRirPromptsProvider);
+    final askRir = lastWorking != null &&
+        lastWorking.isCompleted &&
+        (lastWorking.rpe != null || !dismissed.contains(lastWorking.id));
     final subtitle = [
       if (entry.exercise.equipment != null) entry.exercise.equipment!,
       if (prev != null) 'Última vez: ${relativeDay(prev.sessionStartedAt, DateTime.now()).toLowerCase()}',
@@ -88,16 +122,28 @@ class LoggedExerciseCard extends ConsumerWidget {
                   seconds: rest,
                   onTap: () => _pickRest(context, ref, rest),
                 ),
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => _menu(context, ref, sets),
-                  child: Padding(
-                    padding: EdgeInsets.fromLTRB(10, 4, 6, 4),
-                    child: Icon(Icons.more_horiz_rounded, color: AppColors.label2),
+                Semantics(
+                  button: true,
+                  label: 'Opciones de ${entry.exercise.name}',
+                  excludeSemantics: true,
+                  onTap: () => _menu(context, ref, sets, suggestion),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => _menu(context, ref, sets, suggestion),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(10, 4, 6, 4),
+                      child: Icon(Icons.more_horiz_rounded, color: AppColors.label2),
+                    ),
                   ),
                 ),
               ],
             ),
+            if (suggestion != null)
+              ProgressionHint(
+                suggestion: suggestion,
+                unit: unit,
+                onTap: () => _pickIncrement(context, ref, sets, suggestion),
+              ),
             const SizedBox(height: 12),
             _HeaderRow(unit: unit),
             const SizedBox(height: 4),
@@ -106,11 +152,25 @@ class LoggedExerciseCard extends ConsumerWidget {
                 key: ValueKey(sets[i].id),
                 set: sets[i],
                 label: _labelFor(sets, i),
-                previous: i < prevSets.length ? prevSets[i] : null,
+                previous: previousByRow[i],
                 unit: unit,
                 isRecord: (records[sets[i].id] ?? const {}).isNotEmpty,
                 exercise: entry.exercise,
                 restSeconds: rest,
+              ),
+            if (askRir)
+              RirPrompt(
+                rpe: lastWorking.rpe,
+                onChanged: (rir) {
+                  HapticFeedback.selectionClick();
+                  ref.read(workoutRepositoryProvider).updateSetRpe(
+                        lastWorking!.id,
+                        rir == null ? null : rpeFromRir(rir),
+                      );
+                },
+                onDismiss: () => ref
+                    .read(dismissedRirPromptsProvider.notifier)
+                    .update((ids) => {...ids, lastWorking!.id}),
               ),
             const SizedBox(height: 6),
             Padding(
@@ -121,6 +181,73 @@ class LoggedExerciseCard extends ConsumerWidget {
         ),
       ),
     );
+  }
+
+  ({String sessionId, String exerciseId}) get _progressionKey =>
+      (sessionId: entry.logged.sessionId, exerciseId: entry.exercise.id);
+
+  /// Salto de peso del ejercicio para la doble progresión.
+  void _pickIncrement(
+    BuildContext context,
+    WidgetRef ref,
+    List<LoggedSetRow> sets,
+    ProgressionSuggestion? before,
+  ) {
+    final settings = ref.read(settingsProvider);
+    final unit = settings.weightUnit;
+    final custom = settings.exerciseIncrementGrams[entry.exercise.id];
+    final fallback = defaultIncrementKg(
+      entry.exercise.equipment,
+      pounds: unit == WeightUnit.lbs,
+    );
+    const kgOptions = [1.0, 1.25, 2.0, 2.5, 5.0, 10.0];
+    const lbOptions = [2.5, 5.0, 10.0, 20.0];
+    showActionSheet(
+      context,
+      title: 'Incremento de peso · ${entry.exercise.name}',
+      actions: [
+        for (final v in unit == WeightUnit.kg ? kgOptions : lbOptions)
+          SheetAction(
+            label: formatWeight(unit.toKg(v), unit),
+            icon: custom != null && (custom - unit.toKg(v) * 1000).abs() < 1
+                ? Icons.check_rounded
+                : null,
+            onSelected: () => _setIncrement(ref, unit.toKg(v), sets, before),
+          ),
+        SheetAction(
+          label: entry.exercise.equipment == null
+              ? 'Por defecto (${formatWeight(fallback, unit)})'
+              : 'Según el material (${formatWeight(fallback, unit)})',
+          icon: custom == null ? Icons.check_rounded : null,
+          onSelected: () => _setIncrement(ref, null, sets, before),
+        ),
+      ],
+    );
+  }
+
+  /// Cambia el salto y, si hoy tocaba subir, rehace el peso de las series
+  /// borrador que el usuario aún no ha tocado.
+  Future<void> _setIncrement(
+    WidgetRef ref,
+    double? kg,
+    List<LoggedSetRow> sets,
+    ProgressionSuggestion? before,
+  ) async {
+    await ref.read(settingsProvider.notifier).setExerciseIncrementKg(entry.exercise.id, kg);
+    if (before == null || !before.increasesWeight) return;
+    final after = await ref.read(progressionSuggestionProvider(_progressionKey).future);
+    if (after == null || !after.increasesWeight) return;
+    final repo = ref.read(workoutRepositoryProvider);
+    final working = [for (final s in sets) if (!s.isWarmup) s];
+    for (var i = 0; i < working.length; i++) {
+      final set = working[i];
+      final planned = before.targetFor(i).weightKg;
+      final next = after.targetFor(i).weightKg;
+      if (set.isCompleted || (set.weightKg - planned).abs() > 0.001) continue;
+      if ((next - planned).abs() > 0.001) {
+        await repo.updateSetFields(set.id, weightKg: next);
+      }
+    }
   }
 
   /// Número de serie de trabajo (1, 2, 3…) o "C" para calentamiento.
@@ -167,9 +294,15 @@ class LoggedExerciseCard extends ConsumerWidget {
     );
   }
 
-  void _menu(BuildContext context, WidgetRef ref, List<LoggedSetRow> sets) {
+  void _menu(
+    BuildContext context,
+    WidgetRef ref,
+    List<LoggedSetRow> sets,
+    ProgressionSuggestion? suggestion,
+  ) {
     final repo = ref.read(workoutRepositoryProvider);
     final lastWeight = sets.isEmpty ? 0.0 : sets.last.weightKg;
+    final unit = ref.read(settingsProvider).weightUnit;
     showActionSheet(
       context,
       title: entry.exercise.name,
@@ -192,6 +325,14 @@ class LoggedExerciseCard extends ConsumerWidget {
           icon: Icons.show_chart_rounded,
           onSelected: () => context.push(AppRoutes.historyExercise(entry.exercise.id)),
         ),
+        if (suggestion != null)
+          SheetAction(
+            label: 'Incremento de peso',
+            subtitle: 'Ahora: ${formatWeight(suggestion.incrementKg, unit)} '
+                'al llegar a ${suggestion.repsMax} reps',
+            icon: Icons.fitness_center_rounded,
+            onSelected: () => _pickIncrement(context, ref, sets, suggestion),
+          ),
         if (index > 0)
           SheetAction(
             label: 'Mover arriba',
