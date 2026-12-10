@@ -6,6 +6,7 @@ import '../../core/app_theme.dart';
 import '../../core/database/app_database.dart';
 import '../../core/domain/muscle_group.dart';
 import '../../core/providers/clock_provider.dart';
+import '../../core/providers/exercise_notes_provider.dart';
 import '../../core/providers/settings_providers.dart';
 import '../../core/router/app_router.dart';
 import '../../core/services/settings_service.dart';
@@ -17,6 +18,7 @@ import '../../shared/widgets/large_title_page.dart';
 import '../../shared/widgets/line_chart_card.dart';
 import '../../shared/widgets/liquid_glass.dart';
 import '../../shared/widgets/skeleton.dart';
+import '../exercises/widgets/exercise_note_sheet.dart';
 import '../exercises/widgets/exercise_video_sheet.dart';
 import 'data/history_models.dart';
 import 'providers/history_providers.dart';
@@ -95,10 +97,50 @@ class ExerciseHistoryScreen extends ConsumerWidget {
       points.add(ChartPoint(time: e.session.startedAt, value: unit.fromKg(best)));
     }
 
+    final note = ref.watch(exerciseNotesProvider.select((m) => m[h.exercise.id]));
+
     return [
       SliverToBoxAdapter(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(AppSpace.page, 8, AppSpace.page, 0),
+          child: AppCard(
+            onTap: () => showExerciseNoteSheet(context, exercise: h.exercise),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Icon(
+                    note == null ? Icons.push_pin_outlined : Icons.push_pin_rounded,
+                    size: 18,
+                    color: note == null ? AppColors.label3 : AppColors.orange,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Nota fija', style: text.titleSmall),
+                      const SizedBox(height: 2),
+                      Text(
+                        note ?? 'Ajustes de la máquina, agarre, técnica… Se ve cada vez que lo haces.',
+                        style: text.bodyMedium?.copyWith(
+                          color: note == null ? AppColors.label3 : AppColors.label,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(Icons.chevron_right_rounded, color: AppColors.label3),
+              ],
+            ),
+          ),
+        ),
+      ),
+      SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(AppSpace.page, 10, AppSpace.page, 0),
           child: AppCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,

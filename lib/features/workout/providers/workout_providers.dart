@@ -8,6 +8,7 @@ import '../../../core/providers/database_provider.dart';
 import '../../../core/providers/id_provider.dart';
 import '../../../core/providers/settings_providers.dart';
 import '../../../core/services/settings_service.dart';
+import '../../routines/providers/routine_providers.dart';
 import '../data/workout_repository.dart';
 import 'rest_timer_provider.dart';
 
@@ -106,4 +107,17 @@ final keepScreenOnProvider = Provider<bool>((ref) {
     activeSessionProvider.select((s) => s.valueOrNull != null),
   );
   return mode.keepsScreenOn(resting: resting, training: training);
+});
+
+/// Nota que la rutina tiene para este ejercicio (Rutinas › editar), si la
+/// sesión viene de una rutina que lo incluye.
+final routineNoteProvider = FutureProvider.autoDispose
+    .family<String?, ({String sessionId, String exerciseId})>((ref, args) async {
+  // Al editar la rutina con la sesión abierta, se vuelve a leer.
+  ref.watch(routinesProvider);
+  final routineExercise = await ref
+      .watch(workoutRepositoryProvider)
+      .routineExerciseInSession(args.sessionId, args.exerciseId);
+  final note = routineExercise?.notes?.trim();
+  return note == null || note.isEmpty ? null : note;
 });

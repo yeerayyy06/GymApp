@@ -9,6 +9,7 @@ import '../../../core/app_theme.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/domain/pr.dart';
 import '../../../core/domain/progression.dart';
+import '../../../core/providers/exercise_notes_provider.dart';
 import '../../../core/providers/settings_providers.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/services/audio_service.dart';
@@ -18,6 +19,7 @@ import '../../../shared/date_labels.dart';
 import '../../../shared/widgets/action_sheet.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/liquid_glass.dart';
+import '../../exercises/widgets/exercise_note_sheet.dart';
 import '../../exercises/widgets/exercise_video_sheet.dart';
 import '../../history/providers/history_providers.dart';
 import '../data/workout_repository.dart';
@@ -81,6 +83,8 @@ class LoggedExerciseCard extends ConsumerWidget {
     final records = ref.watch(prEventsProvider).valueOrNull ?? const {};
     final rest = settings.restSecondsFor(entry.exercise.id);
     final suggestion = ref.watch(progressionSuggestionProvider(_progressionKey)).valueOrNull;
+    final note = ref.watch(exerciseNotesProvider.select((m) => m[entry.exercise.id]));
+    final routineNote = ref.watch(routineNoteProvider(_progressionKey)).valueOrNull;
     LoggedSetRow? lastWorking;
     for (final s in sets) {
       if (!s.isWarmup) lastWorking = s;
@@ -138,6 +142,19 @@ class LoggedExerciseCard extends ConsumerWidget {
                 ),
               ],
             ),
+            if (note != null)
+              _NoteLine(
+                icon: Icons.push_pin_rounded,
+                text: note,
+                semanticLabel: 'Nota fija: $note',
+                onTap: () => showExerciseNoteSheet(context, exercise: entry.exercise),
+              ),
+            if (routineNote != null)
+              _NoteLine(
+                icon: Icons.format_list_bulleted_rounded,
+                text: routineNote,
+                semanticLabel: 'Nota de la rutina: $routineNote',
+              ),
             if (suggestion != null)
               ProgressionHint(
                 suggestion: suggestion,
@@ -303,10 +320,17 @@ class LoggedExerciseCard extends ConsumerWidget {
     final repo = ref.read(workoutRepositoryProvider);
     final lastWeight = sets.isEmpty ? 0.0 : sets.last.weightKg;
     final unit = ref.read(settingsProvider).weightUnit;
+    final hasNote = ref.read(exerciseNotesProvider).containsKey(entry.exercise.id);
     showActionSheet(
       context,
       title: entry.exercise.name,
       actions: [
+        SheetAction(
+          label: hasNote ? 'Editar nota fija' : 'Añadir nota fija',
+          subtitle: hasNote ? null : 'Se ve cada vez que hagas este ejercicio',
+          icon: Icons.push_pin_outlined,
+          onSelected: () => showExerciseNoteSheet(context, exercise: entry.exercise),
+        ),
         SheetAction(
           label: 'Ver técnica',
           icon: Icons.play_circle_outline_rounded,
@@ -360,6 +384,57 @@ class LoggedExerciseCard extends ConsumerWidget {
           onSelected: () => repo.removeLoggedExercise(entry.logged.id),
         ),
       ],
+    );
+  }
+}
+
+/// Nota bajo el nombre del ejercicio: la fija del usuario (se edita al
+/// tocarla) o la de la rutina.
+class _NoteLine extends StatelessWidget {
+  const _NoteLine({
+    required this.icon,
+    required this.text,
+    required this.semanticLabel,
+    this.onTap,
+  });
+
+  final IconData icon;
+  final String text;
+  final String semanticLabel;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: onTap != null,
+      label: semanticLabel,
+      excludeSemantics: true,
+      onTap: onTap,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.only(top: 8, right: 6),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Icon(icon, size: 14, color: AppColors.label3),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  text,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(color: AppColors.label2),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
