@@ -43,8 +43,14 @@ class ProfileScreen extends ConsumerWidget {
     final unit = ref.watch(settingsProvider).weightUnit;
 
     return LargeTitlePage(
-      title: 'Perfil',
+      title: 'Tú',
+      compactTitle: 'Tú',
       actions: [
+        GlassIconButton(
+          icon: Icons.favorite_rounded,
+          label: 'Salud',
+          onPressed: () => context.push(AppRoutes.health),
+        ),
         GlassIconButton(
           icon: Icons.settings_rounded,
           label: 'Ajustes',

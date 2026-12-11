@@ -20,7 +20,10 @@ String _sleepLabel(int minutes) {
 }
 
 class HealthScreen extends ConsumerWidget {
-  const HealthScreen({super.key});
+  const HealthScreen({super.key, this.showBack = false});
+
+  /// Se abre desde Tú, con botón de volver.
+  final bool showBack;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -28,8 +31,9 @@ class HealthScreen extends ConsumerWidget {
     final now = ref.watch(clockProvider)();
 
     return LargeTitlePage(
-      eyebrow: longDate(now),
+      eyebrow: capitalize(longDate(now)),
       title: 'Salud',
+      showBack: showBack,
       slivers: [
         SliverToBoxAdapter(child: _RingsSummary(health: health, now: now)),
         SliverToBoxAdapter(child: _SleepCard(health: health, now: now)),

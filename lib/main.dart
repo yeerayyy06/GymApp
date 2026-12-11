@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -13,6 +14,11 @@ import 'shared/accessibility.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Archivo va dentro de la app: su licencia OFL aparece en Licencias.
+  LicenseRegistry.addLicense(() async* {
+    final text = await rootBundle.loadString('assets/fonts/OFL.txt');
+    yield LicenseEntryWithLineBreaks(const ['Archivo'], text);
+  });
   final prefs = await SharedPreferences.getInstance();
 
   ErrorWidget.builder = (FlutterErrorDetails details) {

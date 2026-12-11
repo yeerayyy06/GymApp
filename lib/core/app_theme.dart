@@ -1,8 +1,17 @@
-import 'dart:math' as math;
-
 import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
+
+/// Familias de Archivo empaquetadas en la app (ver pubspec.yaml).
+abstract final class AppFonts {
+  /// Texto corrido, botones y etiquetas (anchura normal).
+  static const text = 'Archivo';
+
+  /// Titulares en mayúsculas (anchura extendida, 125).
+  static const display = 'ArchivoExpanded';
+
+  /// Cifras: pesos, series, tiempos (anchura estrecha, 75).
+  static const numbers = 'ArchivoCondensed';
+}
 
 /// Paleta basada en los colores de sistema de iOS en modo oscuro.
 /// Todo el color de la app sale de aquí: superficies neutras y un
@@ -13,6 +22,29 @@ abstract final class AppColors {
   static const surface1 = Color(0xFF1C1C1E);
   static const surface2 = Color(0xFF2C2C2E);
   static const surface3 = Color(0xFF3A3A3C);
+
+  /// Panel de contenido sobre el negro: casi negro con un filete.
+  static const panel = Color(0xFF0E0E10);
+
+  /// Control dentro de un panel (pasos de peso, campos).
+  static const panelControl = Color(0xFF1A1A1D);
+
+  static Color get hairline =>
+      highContrast ? const Color(0x38FFFFFF) : const Color(0x14FFFFFF);
+
+  // Brillo de estado: el color dice cómo vas.
+  /// Listo para entrenar (verde azulado).
+  static const ready = Color(0xFF14D2B4);
+  static const readyText = Color(0xFF5FE3CC);
+  static const onReady = Color(0xFF00261F);
+
+  /// Entrenando (naranja).
+  static const active = Color(0xFFFF5B2E);
+  static const activeText = Color(0xFFFF8A63);
+  static const activeWarm = Color(0xFFFFB340);
+
+  /// Récord (lima).
+  static const onRecord = Color(0xFF1A2500);
   /// Contraste aumentado (Ajustes › Accesibilidad). Safari no informa a
   /// las apps web del ajuste de iOS, así que la app tiene el suyo propio.
   /// Se fija antes de construir el tema (ver [AppTheme]).
@@ -55,7 +87,7 @@ abstract final class AppColors {
   static const gray = Color(0xFF8E8E93);
 
   // Semánticos de la app.
-  static const record = yellow; // PRs
+  static const record = Color(0xFFC8F560); // récords (lima)
   static const positive = green;
   static const negative = red;
   static const sleep = indigo;
@@ -81,6 +113,44 @@ extension TextStyleTabular on TextStyle {
   /// Cifras de ancho fijo: imprescindible en temporizadores y tablas.
   TextStyle get tabular =>
       copyWith(fontFeatures: const [FontFeature.tabularFigures()]);
+
+  /// Cifras en Archivo estrecha y de ancho fijo (pesos, series, tiempos).
+  TextStyle get numeric => copyWith(
+        fontFamily: AppFonts.numbers,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      );
+}
+
+/// Estilos propios del diseño que no encajan en la escala de Material.
+abstract final class AppText {
+  /// Titular de pantalla: Archivo extendida en mayúsculas. El texto se
+  /// pasa a mayúsculas al pintarlo (ver [LargeTitlePage]).
+  static const headline = TextStyle(
+    fontFamily: AppFonts.display,
+    fontSize: 34,
+    height: 1.04,
+    fontWeight: FontWeight.w800,
+    color: AppColors.label,
+  );
+
+  /// Título de sección o de panel ("PUSH A", "RÉCORDS").
+  static const section = TextStyle(
+    fontFamily: AppFonts.display,
+    fontSize: 17,
+    height: 1.2,
+    fontWeight: FontWeight.w700,
+    letterSpacing: 0.2,
+    color: AppColors.label,
+  );
+
+  /// Frase con datos bajo el titular.
+  static TextStyle get lede => TextStyle(
+        fontFamily: AppFonts.text,
+        fontSize: 17,
+        height: 1.38,
+        fontWeight: FontWeight.w400,
+        color: AppColors.label2,
+      );
 }
 
 class AppTheme {
@@ -161,6 +231,7 @@ class AppTheme {
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.dark,
+      fontFamily: AppFonts.text,
       colorScheme: scheme,
       scaffoldBackgroundColor: AppColors.background,
       canvasColor: AppColors.background,
@@ -251,9 +322,9 @@ class AppTheme {
         contentTextStyle: text.bodyMedium?.copyWith(color: AppColors.label2),
       ),
       bottomSheetTheme: BottomSheetThemeData(
-        backgroundColor: AppColors.surface1,
+        backgroundColor: const Color(0xFF151517),
         surfaceTintColor: Colors.transparent,
-        modalBackgroundColor: AppColors.surface1,
+        modalBackgroundColor: const Color(0xFF151517),
         elevation: 0,
         modalElevation: 0,
         showDragHandle: true,
@@ -354,45 +425,47 @@ class AppTheme {
     );
   }
 
-  /// Tracking dinámico de Inter (rsms.me/inter/dynmetrics): el
-  /// espaciado se ajusta al tamaño igual que hace SF Pro en iOS.
-  static double _tracking(double size) =>
-      size * (-0.0223 + 0.185 * math.exp(-0.1745 * size));
-
   static TextStyle _style(
     double size,
     FontWeight weight, {
     required double height,
+    String family = AppFonts.text,
     Color color = AppColors.label,
     bool tabular = false,
   }) {
-    return GoogleFonts.inter(
+    return TextStyle(
+      fontFamily: family,
       fontSize: size,
       fontWeight: weight,
       height: height,
-      letterSpacing: _tracking(size),
+      letterSpacing: 0,
       color: color,
       fontFeatures: tabular ? const [FontFeature.tabularFigures()] : null,
     );
   }
 
-  /// Escala tipográfica de iOS (Large Title, Title 1-3, Headline,
-  /// Body, Subheadline, Footnote, Caption) mapeada a Material.
+  /// Escala tipográfica de iOS mapeada a Material, con Archivo: las
+  /// cifras grandes (display y headline medio/pequeño) en la estrecha y
+  /// el título de página en la extendida.
   static TextTheme _textTheme() {
+    const n = AppFonts.numbers;
     return TextTheme(
-      displayLarge: _style(56, FontWeight.w700, height: 1.05, tabular: true),
-      displayMedium: _style(44, FontWeight.w700, height: 1.08, tabular: true),
-      displaySmall: _style(34, FontWeight.w700, height: 1.12, tabular: true),
-      headlineLarge: _style(34, FontWeight.w700, height: 1.2),
-      headlineMedium:
-          _style(28, FontWeight.w700, height: 1.2, tabular: true),
-      headlineSmall:
-          _style(22, FontWeight.w700, height: 1.27, tabular: true),
+      displayLarge: _style(56, FontWeight.w700,
+          height: 1.0, family: n, tabular: true),
+      displayMedium: _style(44, FontWeight.w700,
+          height: 1.04, family: n, tabular: true),
+      displaySmall: _style(34, FontWeight.w700,
+          height: 1.08, family: n, tabular: true),
+      headlineLarge: AppText.headline,
+      headlineMedium: _style(28, FontWeight.w700,
+          height: 1.14, family: n, tabular: true),
+      headlineSmall: _style(22, FontWeight.w700,
+          height: 1.2, family: n, tabular: true),
       titleLarge: _style(20, FontWeight.w600, height: 1.25),
       titleMedium: _style(17, FontWeight.w600, height: 1.29),
       titleSmall: _style(15, FontWeight.w600, height: 1.33),
-      bodyLarge: _style(17, FontWeight.w400, height: 1.29),
-      bodyMedium: _style(15, FontWeight.w400, height: 1.33),
+      bodyLarge: _style(17, FontWeight.w400, height: 1.32),
+      bodyMedium: _style(15, FontWeight.w400, height: 1.36),
       bodySmall: _style(13, FontWeight.w400,
           height: 1.38, color: AppColors.label2),
       labelLarge: _style(17, FontWeight.w600, height: 1.29),

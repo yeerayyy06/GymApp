@@ -20,7 +20,7 @@ abstract final class AppRoutes {
   static const onboarding = '/onboarding';
   static const history = '/history';
   static const workout = '/workout';
-  static const health = '/health';
+  static const health = '/profile/health';
   static const profile = '/profile';
 
   static String historySession(String id) => '$history/session/$id';
@@ -60,28 +60,6 @@ final goRouterProvider = Provider<GoRouter>((ref) {
           StatefulShellBranch(
             routes: [
               GoRoute(
-                path: AppRoutes.history,
-                builder: (context, state) => const HistoryScreen(),
-                routes: [
-                  GoRoute(
-                    path: 'session/:id',
-                    builder: (context, state) => SessionDetailScreen(
-                      sessionId: state.pathParameters['id']!,
-                    ),
-                  ),
-                  GoRoute(
-                    path: 'exercise/:id',
-                    builder: (context, state) => ExerciseHistoryScreen(
-                      exerciseId: state.pathParameters['id']!,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-          StatefulShellBranch(
-            routes: [
-              GoRoute(
                 path: AppRoutes.workout,
                 builder: (context, state) => const WorkoutScreen(),
                 routes: [
@@ -109,8 +87,22 @@ final goRouterProvider = Provider<GoRouter>((ref) {
           StatefulShellBranch(
             routes: [
               GoRoute(
-                path: AppRoutes.health,
-                builder: (context, state) => const HealthScreen(),
+                path: AppRoutes.history,
+                builder: (context, state) => const HistoryScreen(),
+                routes: [
+                  GoRoute(
+                    path: 'session/:id',
+                    builder: (context, state) => SessionDetailScreen(
+                      sessionId: state.pathParameters['id']!,
+                    ),
+                  ),
+                  GoRoute(
+                    path: 'exercise/:id',
+                    builder: (context, state) => ExerciseHistoryScreen(
+                      exerciseId: state.pathParameters['id']!,
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
@@ -120,6 +112,11 @@ final goRouterProvider = Provider<GoRouter>((ref) {
                 path: AppRoutes.profile,
                 builder: (context, state) => const ProfileScreen(),
                 routes: [
+                  GoRoute(
+                    path: 'health',
+                    builder: (context, state) =>
+                        const HealthScreen(showBack: true),
+                  ),
                   GoRoute(
                     path: 'settings',
                     builder: (context, state) => const SettingsScreen(),

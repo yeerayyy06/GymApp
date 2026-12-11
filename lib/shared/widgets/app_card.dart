@@ -3,8 +3,8 @@ import 'package:flutter/material.dart';
 import '../../core/app_theme.dart';
 import '../accessibility.dart';
 
-/// Superficie de contenido: plana, sin bordes ni degradados. El color
-/// y el cristal se reservan para datos y navegación.
+/// Panel de contenido: casi negro con un filete fino, sin degradados.
+/// El color y el cristal se reservan para datos y navegación.
 class AppCard extends StatefulWidget {
   const AppCard({
     super.key,
@@ -12,7 +12,7 @@ class AppCard extends StatefulWidget {
     this.padding = const EdgeInsets.all(16),
     this.onTap,
     this.onLongPress,
-    this.color = AppColors.surface1,
+    this.color = AppColors.panel,
     this.radius = AppRadii.card,
     this.semanticLabel,
   });
@@ -47,6 +47,7 @@ class _AppCardState extends State<AppCard> {
             ? Color.lerp(widget.color, Colors.white, 0.06)
             : widget.color,
         borderRadius: BorderRadius.circular(widget.radius),
+        border: Border.all(color: AppColors.hairline),
       ),
       child: widget.child,
     );
@@ -237,7 +238,12 @@ class SectionTitle extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          Expanded(child: Text(title, style: text.headlineSmall)),
+          Expanded(
+            child: Semantics(
+              header: true,
+              child: Text(title.toUpperCase(), style: AppText.section),
+            ),
+          ),
           if (actionLabel != null)
             GestureDetector(
               behavior: HitTestBehavior.opaque,

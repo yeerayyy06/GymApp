@@ -24,7 +24,7 @@ class HistoryScreen extends ConsumerWidget {
     final total = allAsync.valueOrNull?.length ?? 0;
 
     return LargeTitlePage(
-      title: 'Historial',
+      title: 'Progreso',
       eyebrow: total == 0
           ? null
           : '$total ${total == 1 ? 'entrenamiento' : 'entrenamientos'}',
@@ -99,7 +99,11 @@ class HistoryScreen extends ConsumerWidget {
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Expanded(
-                child: Text(monthYear(entry.key), style: text.headlineSmall),
+                child: Text(
+                  monthYear(entry.key).toUpperCase(),
+                  semanticsLabel: monthYear(entry.key),
+                  style: AppText.section,
+                ),
               ),
               Text(
                 '$n ${n == 1 ? 'entreno' : 'entrenos'}',

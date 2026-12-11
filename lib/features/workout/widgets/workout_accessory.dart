@@ -152,9 +152,7 @@ class _RestTimerPillState extends ConsumerState<_RestTimerPill> {
     final shown = finished ? Duration.zero : remaining;
     final total = math.max(1, config.totalSeconds) * 1000;
     final progress = (1 - shown.inMilliseconds / total).clamp(0.0, 1.0);
-    final accent = finished
-        ? AppColors.green
-        : Theme.of(context).colorScheme.primary;
+    final accent = finished ? AppColors.ready : AppColors.active;
     final text = Theme.of(context).textTheme;
     final secs = (shown.inMilliseconds / 1000).ceil();
     final time =
@@ -222,7 +220,7 @@ class _RestTimerPillState extends ConsumerState<_RestTimerPill> {
                               style: text.headlineSmall?.copyWith(
                                 height: 1.1,
                                 color: finished
-                                    ? AppColors.green
+                                    ? AppColors.readyText
                                     : AppColors.label,
                               ),
                             ),
@@ -413,7 +411,7 @@ class _LiveDotState extends State<_LiveDot>
         width: 9,
         height: 9,
         decoration: const BoxDecoration(
-          color: AppColors.green,
+          color: AppColors.active,
           shape: BoxShape.circle,
         ),
       ),

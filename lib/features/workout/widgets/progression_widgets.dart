@@ -47,7 +47,7 @@ class ProgressionHint extends StatelessWidget {
   Widget build(BuildContext context) {
     final (icon, color) = switch (suggestion.advice) {
       ProgressionAdvice.increaseAtTop || ProgressionAdvice.increaseByReserve =>
-        (Icons.trending_up_rounded, AppColors.green),
+        (Icons.trending_up_rounded, AppColors.readyText),
       ProgressionAdvice.holdAfterFailure => (
         Icons.pause_rounded,
         AppColors.orange,

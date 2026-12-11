@@ -32,9 +32,6 @@ dependencies:
   # Charts
   fl_chart: ^0.69.0
 
-  # Typography (Inter — cerca a SF Pro Display)
-  google_fonts: ^6.2.1
-
   # Persistencia de preferencias
   shared_preferences: ^2.3.4
 
@@ -62,3 +59,35 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+
+  assets:
+    - assets/fonts/OFL.txt
+
+  # Archivo (Omnibus-Type, licencia OFL): instancias estáticas del
+  # tipo variable, recortadas a latín. Normal para el texto, extendida
+  # para los titulares y estrecha para las cifras.
+  fonts:
+    - family: Archivo
+      fonts:
+        - asset: assets/fonts/Archivo-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/Archivo-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Archivo-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Archivo-Bold.ttf
+          weight: 700
+    - family: ArchivoExpanded
+      fonts:
+        - asset: assets/fonts/ArchivoExpanded-Bold.ttf
+          weight: 700
+        - asset: assets/fonts/ArchivoExpanded-ExtraBold.ttf
+          weight: 800
+    - family: ArchivoCondensed
+      fonts:
+        - asset: assets/fonts/ArchivoCondensed-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/ArchivoCondensed-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/ArchivoCondensed-Bold.ttf
+          weight: 700

@@ -11,6 +11,7 @@ import 'helpers/test_env.dart';
 
 void main() {
   testWidgets('App boots and renders floating navigation', (tester) async {
+    final semantics = tester.ensureSemantics();
     SharedPreferences.setMockInitialValues({
       'settings.hasCompletedOnboarding': true,
     });
@@ -38,10 +39,12 @@ void main() {
     }
 
     expect(tester.takeException(), isNull);
-    // La barra de navegación flotante muestra las pestañas.
-    expect(find.text('Historial'), findsWidgets);
-    expect(find.text('Entrenar'), findsWidgets);
-    expect(find.text('Perfil'), findsWidgets);
+    // La cápsula flotante tiene las tres pestañas (solo iconos, con su
+    // nombre para VoiceOver) y al lado el botón de empezar.
+    expect(find.bySemanticsLabel('Hoy'), findsOneWidget);
+    expect(find.bySemanticsLabel('Progreso'), findsOneWidget);
+    expect(find.bySemanticsLabel('Tú'), findsOneWidget);
+    expect(find.textContaining('Empezar'), findsWidgets);
 
     final exercises =
         await tester.runAsync(() => db.select(db.exercises).get());
@@ -51,5 +54,6 @@ void main() {
     // antes de que el test compruebe que no quedan timers pendientes.
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 1));
+    semantics.dispose();
   });
 }

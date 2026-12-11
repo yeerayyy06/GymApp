@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../core/app_theme.dart';
 import '../shell_insets.dart';
 import 'liquid_glass.dart';
+import 'state_glow.dart';
 import '../accessibility.dart';
 
 /// Página con título grande de iOS: el título vive en el contenido y,
@@ -21,9 +22,14 @@ class LargeTitlePage extends StatefulWidget {
     this.onBack,
     this.compactTitle,
     this.largeTitle = true,
+    this.lede,
   });
 
+  /// Se pinta en mayúsculas con Archivo extendida.
   final String title;
+
+  /// Frase con datos bajo el título (p. ej. «Hace 4 días de…»).
+  final Widget? lede;
 
   /// Texto pequeño sobre el título (p. ej. la fecha).
   final String? eyebrow;
@@ -71,6 +77,7 @@ class _LargeTitlePageState extends State<LargeTitlePage> {
       backgroundColor: AppColors.background,
       body: Stack(
         children: [
+          const Positioned.fill(child: StateGlow()),
           NotificationListener<ScrollNotification>(
             onNotification: _onScroll,
             child: CustomScrollView(
@@ -85,18 +92,29 @@ class _LargeTitlePageState extends State<LargeTitlePage> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           if (widget.eyebrow != null)
-                            Text(
-                              widget.eyebrow!.toUpperCase(),
-                              style: text.labelMedium?.copyWith(
-                                fontWeight: FontWeight.w600,
-                                letterSpacing: 0.2,
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 4),
+                              child: Text(
+                                widget.eyebrow!,
+                                style: text.bodyMedium?.copyWith(
+                                  fontWeight: FontWeight.w500,
+                                  color: AppColors.label2,
+                                ),
                               ),
                             ),
                           Semantics(
                             header: true,
-                            child: Text(widget.title,
-                                style: text.headlineLarge),
+                            child: Text(
+                              widget.title.toUpperCase(),
+                              semanticsLabel: widget.title,
+                              style: text.headlineLarge,
+                            ),
                           ),
+                          if (widget.lede != null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 10),
+                              child: widget.lede!,
+                            ),
                         ],
                       ),
                     ),

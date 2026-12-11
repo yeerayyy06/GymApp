@@ -7,14 +7,17 @@ import 'package:go_router/go_router.dart';
 
 import '../core/app_theme.dart';
 import '../features/workout/providers/rest_timer_provider.dart';
+import '../features/workout/providers/today_providers.dart';
 import '../features/workout/providers/workout_providers.dart';
 import '../features/workout/widgets/workout_accessory.dart';
 import 'shell_insets.dart';
 import 'widgets/dumbbell_icon.dart';
 import 'widgets/liquid_glass.dart';
+import 'widgets/state_glow.dart';
 import 'accessibility.dart';
 
-const _workoutTab = 1;
+/// Hoy es la primera pestaña: ahí vive el entreno.
+const _workoutTab = 0;
 
 class MainLayout extends ConsumerStatefulWidget {
   const MainLayout({super.key, required this.navigationShell});
@@ -59,7 +62,7 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
 
     final safeBottom = mq.viewPadding.bottom;
     final barBottom = safeBottom > 0 ? math.max(8.0, safeBottom - 10) : 12.0;
-    final barHeight = _compact ? 52.0 : 64.0;
+    final barHeight = _compact ? 52.0 : 60.0;
     final insets =
         barBottom + barHeight + (hasAccessory ? WorkoutAccessory.height + 10 : 0);
 
@@ -94,11 +97,26 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
                         onWorkoutTab: index == _workoutTab,
                         onOpenWorkout: () => _goTo(_workoutTab),
                       ),
-                      _GlassTabBar(
-                        currentIndex: index,
-                        compact: _compact,
+                      SizedBox(
                         height: barHeight,
-                        onTap: _goTo,
+                        child: Row(
+                          children: [
+                            _GlassTabBar(
+                              currentIndex: index,
+                              height: barHeight,
+                              onTap: _goTo,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: _StartButton(
+                                visible: session == null,
+                                extended: index == _workoutTab,
+                                height: barHeight,
+                                onOpenToday: () => _goTo(_workoutTab),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   ),
@@ -115,31 +133,32 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
 class _TabItem {
   const _TabItem(this.label, this.icon);
   final String label;
-  final IconData? icon; // null = icono de mancuerna propio
+  final IconData icon;
 }
 
 const _tabs = <_TabItem>[
-  _TabItem('Historial', Icons.history_rounded),
-  _TabItem('Entrenar', null),
-  _TabItem('Salud', Icons.favorite_rounded),
-  _TabItem('Perfil', Icons.person_rounded),
+  _TabItem('Hoy', Icons.home_rounded),
+  _TabItem('Progreso', Icons.show_chart_rounded),
+  _TabItem('Tú', Icons.person_rounded),
 ];
 
-/// Barra de pestañas flotante de cristal. La pestaña activa tiene una
-/// "lente" más clara que se desliza y se estira al cambiar, como una
-/// gota de líquido.
+/// Cápsula de cristal con las tres pestañas (solo iconos). La activa
+/// tiene una "lente" más clara que se desliza y se estira al cambiar,
+/// como una gota de líquido.
 class _GlassTabBar extends StatefulWidget {
   const _GlassTabBar({
     required this.currentIndex,
-    required this.compact,
     required this.height,
     required this.onTap,
   });
 
   final int currentIndex;
-  final bool compact;
   final double height;
   final ValueChanged<int> onTap;
+
+  static const itemWidth = 56.0;
+  static const pad = 5.0;
+  static const width = itemWidth * 3 + pad * 2;
 
   @override
   State<_GlassTabBar> createState() => _GlassTabBarState();
@@ -180,59 +199,49 @@ class _GlassTabBarState extends State<_GlassTabBar>
 
   @override
   Widget build(BuildContext context) {
-    final accent = Theme.of(context).colorScheme.primary;
     _reduceMotion = AppAccessibility.reduceMotionOf(context);
-    const pad = 5.0;
-    return AnimatedContainer(
-      duration: _reduceMotion
-          ? Duration.zero
-          : const Duration(milliseconds: 320),
-      curve: Curves.easeOutCubic,
+    const pad = _GlassTabBar.pad;
+    const itemW = _GlassTabBar.itemWidth;
+    return SizedBox(
+      width: _GlassTabBar.width,
       height: widget.height,
       child: LiquidGlass(
         tint: const Color(0x26FFFFFF),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final itemW = (constraints.maxWidth - pad * 2) / _tabs.length;
-            return Stack(
+        child: Stack(
+          children: [
+            AnimatedBuilder(
+              animation: _move,
+              builder: (context, _) {
+                // Estiramiento máximo a mitad de recorrido.
+                final stretch = _reduceMotion
+                    ? 1.0
+                    : 1 + 0.32 * math.sin(math.pi * _move.value);
+                final w = itemW * stretch;
+                final center = pad + itemW * (_position + 0.5);
+                return Positioned(
+                  left: center - w / 2,
+                  top: pad,
+                  bottom: pad,
+                  width: w,
+                  child: const _Lens(),
+                );
+              },
+            ),
+            Row(
               children: [
-                AnimatedBuilder(
-                  animation: _move,
-                  builder: (context, _) {
-                    // Estiramiento máximo a mitad de recorrido.
-                    final stretch = _reduceMotion
-                        ? 1.0
-                        : 1 + 0.32 * math.sin(math.pi * _move.value);
-                    final w = itemW * stretch;
-                    final center = pad + itemW * (_position + 0.5);
-                    return Positioned(
-                      left: center - w / 2,
-                      top: pad,
-                      bottom: pad,
-                      width: w,
-                      child: const _Lens(),
-                    );
-                  },
-                ),
-                Row(
-                  children: [
-                    const SizedBox(width: pad),
-                    for (var i = 0; i < _tabs.length; i++)
-                      SizedBox(
-                        width: itemW,
-                        child: _TabButton(
-                          item: _tabs[i],
-                          selected: i == widget.currentIndex,
-                          compact: widget.compact,
-                          accent: accent,
-                          onTap: () => widget.onTap(i),
-                        ),
-                      ),
-                  ],
-                ),
+                const SizedBox(width: pad),
+                for (var i = 0; i < _tabs.length; i++)
+                  SizedBox(
+                    width: itemW,
+                    child: _TabButton(
+                      item: _tabs[i],
+                      selected: i == widget.currentIndex,
+                      onTap: () => widget.onTap(i),
+                    ),
+                  ),
               ],
-            );
-          },
+            ),
+          ],
         ),
       ),
     );
@@ -262,21 +271,16 @@ class _TabButton extends StatelessWidget {
   const _TabButton({
     required this.item,
     required this.selected,
-    required this.compact,
-    required this.accent,
     required this.onTap,
   });
 
   final _TabItem item;
   final bool selected;
-  final bool compact;
-  final Color accent;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final color = selected ? accent : AppColors.label2;
-    final iconSize = compact ? 23.0 : 24.0;
+    final color = selected ? AppColors.label : AppColors.label2;
     return Semantics(
       button: true,
       selected: selected,
@@ -286,41 +290,116 @@ class _TabButton extends StatelessWidget {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            AnimatedScale(
-              scale: selected ? 1.0 : 0.94,
-              duration: const Duration(milliseconds: 260),
-              curve: Curves.easeOutBack,
-              child: item.icon == null
-                  ? DumbbellIcon(size: iconSize, color: color)
-                  : Icon(item.icon, size: iconSize, color: color),
-            ),
-            AnimatedSize(
-              duration: const Duration(milliseconds: 260),
-              curve: Curves.easeOutCubic,
-              child: compact
-                  ? const SizedBox(width: 1)
-                  : Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: Text(
-                        item.label,
-                        maxLines: 1,
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          height: 1.1,
-                          fontWeight:
-                              selected ? FontWeight.w600 : FontWeight.w500,
-                          color: color,
-                          letterSpacing: 0.05,
-                        ),
-                      ),
-                    ),
-            ),
-          ],
+        child: Center(
+          child: AnimatedScale(
+            scale: selected ? 1.0 : 0.94,
+            duration: const Duration(milliseconds: 260),
+            curve: Curves.easeOutBack,
+            child: Icon(item.icon, size: 25, color: color),
+          ),
         ),
       ),
+    );
+  }
+}
+
+/// Botón de entrenar junto a las pestañas, del color del estado. En Hoy
+/// se estira y dice qué empiezas ("Empezar Push A"); en las otras
+/// pestañas es un círculo que lleva a Hoy. Con un entreno abierto se
+/// oculta (el entreno ya tiene su barra).
+class _StartButton extends ConsumerWidget {
+  const _StartButton({
+    required this.visible,
+    required this.extended,
+    required this.height,
+    required this.onOpenToday,
+  });
+
+  final bool visible;
+  final bool extended;
+  final double height;
+  final VoidCallback onOpenToday;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final record = ref.watch(glowStateProvider) == GlowState.record;
+    final color = record ? AppColors.record : AppColors.ready;
+    final onColor = record ? AppColors.onRecord : AppColors.onReady;
+    final next = ref.watch(nextRoutineProvider).valueOrNull;
+    final label = next == null ? 'Empezar' : 'Empezar ${next.routine.name}';
+    final reduceMotion = AppAccessibility.reduceMotionOf(context);
+    final duration = reduceMotion
+        ? Duration.zero
+        : const Duration(milliseconds: 320);
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = extended ? constraints.maxWidth : height;
+        return Align(
+          alignment: Alignment.centerRight,
+          child: IgnorePointer(
+            ignoring: !visible,
+            child: ExcludeSemantics(
+              excluding: !visible,
+              child: AnimatedOpacity(
+                opacity: visible ? 1 : 0,
+                duration: duration,
+                child: AnimatedScale(
+                  scale: visible ? 1 : 0.7,
+                  duration: duration,
+                  curve: Curves.easeOutBack,
+                  child: GlassPress(
+                    semanticLabel: extended ? label : 'Ir a Hoy para entrenar',
+                    onTap: extended
+                        ? () => startTraining(ref, routine: next)
+                        : onOpenToday,
+                    child: AnimatedContainer(
+                      duration: duration,
+                      curve: Curves.easeOutCubic,
+                      width: width,
+                      height: height,
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      decoration: BoxDecoration(
+                        color: color,
+                        borderRadius: BorderRadius.circular(height / 2),
+                        boxShadow: [
+                          BoxShadow(
+                            color: color.withValues(alpha: 0.35),
+                            blurRadius: 28,
+                            offset: const Offset(0, 10),
+                          ),
+                        ],
+                      ),
+                      alignment: Alignment.center,
+                      child: AnimatedSwitcher(
+                        duration: duration,
+                        child: extended
+                            ? Text(
+                                label,
+                                key: const ValueKey('label'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontFamily: AppFonts.text,
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w700,
+                                  color: onColor,
+                                ),
+                              )
+                            : DumbbellIcon(
+                                key: const ValueKey('icon'),
+                                size: 26,
+                                color: onColor,
+                              ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

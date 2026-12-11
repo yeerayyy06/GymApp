@@ -675,7 +675,7 @@ class _SetRowState extends ConsumerState<_SetRow> {
       margin: const EdgeInsets.symmetric(vertical: 2),
       padding: const EdgeInsets.fromLTRB(0, 4, 6, 4),
       decoration: BoxDecoration(
-        color: done ? AppColors.green.withValues(alpha: 0.13) : Colors.transparent,
+        color: done ? Colors.white.withValues(alpha: 0.06) : Colors.transparent,
         borderRadius: BorderRadius.circular(10),
       ),
       child: Row(
@@ -855,7 +855,7 @@ class _CheckButton extends StatelessWidget {
         width: 40,
         height: 32,
         decoration: BoxDecoration(
-          color: done ? AppColors.green : AppColors.fill3,
+          color: done ? AppColors.label : AppColors.fill3,
           borderRadius: BorderRadius.circular(8),
         ),
         child: Icon(
