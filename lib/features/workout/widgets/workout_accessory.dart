@@ -15,6 +15,7 @@ import '../providers/rest_timer_provider.dart';
 import '../providers/workout_providers.dart';
 import 'elapsed_timer.dart';
 import '../../../shared/accessibility.dart';
+import 'rest_focus_view.dart';
 
 /// Panel de cristal sobre la barra de pestañas (como una Live
 /// Activity): muestra el descanso en curso o, fuera de la pestaña
@@ -43,7 +44,10 @@ class WorkoutAccessory extends ConsumerWidget {
       child = Padding(
         key: ValueKey('rest-${timer.startedAt.microsecondsSinceEpoch}'),
         padding: const EdgeInsets.only(bottom: 10),
-        child: _RestTimerPill(config: timer, onOpen: onOpenWorkout),
+        child: _RestTimerPill(
+          config: timer,
+          onOpen: () => showRestFocus(context),
+        ),
       );
     } else if (visible && session != null && !onWorkoutTab) {
       child = Padding(
@@ -180,7 +184,7 @@ class _RestTimerPillState extends ConsumerState<_RestTimerPill> {
                 child: Semantics(
                   button: true,
                   label: finished ? title : '$title, $time',
-                  hint: 'Volver al entrenamiento',
+                  hint: 'Abre el descanso a pantalla completa',
                   excludeSemantics: true,
                   onTap: widget.onOpen,
                   child: Row(

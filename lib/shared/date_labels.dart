@@ -46,6 +46,17 @@ const weekdayInitials = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
 String capitalize(String s) =>
     s.isEmpty ? s : '${s[0].toUpperCase()}${s.substring(1)}';
 
+/// "Press de banca" → "press de banca", para meter un nombre en una
+/// frase. Respeta las siglas ("RDL rumano" se queda igual).
+String decapitalize(String s) {
+  if (s.length < 2) return s.toLowerCase();
+  final second = s[1];
+  if (second.toUpperCase() == second && second.toLowerCase() != second) {
+    return s;
+  }
+  return '${s[0].toLowerCase()}${s.substring(1)}';
+}
+
 String weekdayName(DateTime d) => _weekdays[d.weekday - 1];
 
 String monthName(int month) => _months[month - 1];

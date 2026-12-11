@@ -2,12 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/app_theme.dart';
+import '../../core/providers/settings_providers.dart';
+import '../../core/utils/weight_format.dart';
 import '../../shared/date_labels.dart';
 import '../../shared/widgets/large_title_page.dart';
+import '../../shared/widgets/line_chart_card.dart';
 import '../../shared/widgets/liquid_glass.dart';
 import '../../shared/widgets/skeleton.dart';
 import 'data/history_models.dart';
 import 'providers/history_providers.dart';
+import 'providers/progress_providers.dart';
 import 'widgets/history_calendar.dart';
 import 'widgets/history_search_delegate.dart';
 import 'widgets/recent_prs_card.dart';
@@ -22,12 +26,40 @@ class HistoryScreen extends ConsumerWidget {
     final filtered = ref.watch(filteredSessionSummariesProvider).valueOrNull;
     final selectedDay = ref.watch(selectedDayProvider);
     final total = allAsync.valueOrNull?.length ?? 0;
+    final unit = ref.watch(settingsProvider).weightUnit;
+    final found = ref.watch(progressFindingProvider);
+    final fromR = found == null ? 0 : unit.fromKg(found.fromKg).round();
+    final toR = found == null ? 0 : unit.fromKg(found.toKg).round();
+    // Titular solo si la subida se ve en números redondos.
+    final finding = toR > fromR ? found : null;
+    const strong = TextStyle(fontWeight: FontWeight.w600, color: AppColors.label);
 
     return LargeTitlePage(
-      title: 'Progreso',
-      eyebrow: total == 0
+      title: finding == null
+          ? 'Progreso'
+          : '+${toR - fromR} ${unit.label} en ${decapitalize(finding.exerciseName)}',
+      compactTitle: 'Progreso',
+      eyebrow: finding != null
+          ? 'Progreso de las últimas 12 semanas'
+          : total == 0
           ? null
           : '$total ${total == 1 ? 'entrenamiento' : 'entrenamientos'}',
+      lede: finding == null
+          ? null
+          : Text.rich(
+              TextSpan(children: [
+                const TextSpan(text: 'Tu 1RM estimado ha pasado de '),
+                TextSpan(text: '$fromR', style: strong),
+                const TextSpan(text: ' a '),
+                TextSpan(text: '$toR ${unit.label}', style: strong),
+                TextSpan(
+                  text: finding.weeks == 1
+                      ? ' en 1 semana.'
+                      : ' en ${finding.weeks} semanas.',
+                ),
+              ]),
+              style: AppText.lede,
+            ),
       actions: [
         GlassIconButton(
           icon: Icons.search_rounded,
@@ -66,6 +98,22 @@ class HistoryScreen extends ConsumerWidget {
           }
           final list = filtered ?? all;
           return [
+            if (finding != null && selectedDay == null)
+              SliverToBoxAdapter(
+                child: LineChartCard(
+                  title: '1RM estimado de ${decapitalize(finding.exerciseName)}',
+                  icon: Icons.show_chart_rounded,
+                  color: AppColors.record,
+                  points: [
+                    for (final (day, kg) in finding.points)
+                      ChartPoint(time: day, value: unit.fromKg(kg)),
+                  ],
+                  unit: ' ${unit.label}',
+                  daysWindow: 84,
+                  padding: const EdgeInsets.fromLTRB(
+                      AppSpace.page, 16, AppSpace.page, 6),
+                ),
+              ),
             const SliverToBoxAdapter(child: HistoryCalendar()),
             if (selectedDay == null)
               const SliverToBoxAdapter(child: RecentPRsCard()),

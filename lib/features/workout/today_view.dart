@@ -614,7 +614,7 @@ class _RecordLine extends ConsumerWidget {
     if (pr == null) return const SizedBox.shrink();
 
     final days = daysBetween(pr.when, now);
-    final exercise = _lowerFirst(pr.exercise.name);
+    final exercise = decapitalize(pr.exercise.name);
     final lead = switch (days) {
       0 => 'Hoy has batido tu récord de $exercise: ',
       1 => 'Ayer batiste tu récord de $exercise: ',
@@ -676,16 +676,6 @@ class _RecordLine extends ConsumerWidget {
       ),
     );
   }
-}
-
-/// "Press de banca" → "press de banca" (respeta siglas como "RDL").
-String _lowerFirst(String s) {
-  if (s.length < 2) return s.toLowerCase();
-  final second = s[1];
-  if (second.toUpperCase() == second && second.toLowerCase() != second) {
-    return s;
-  }
-  return '${s[0].toLowerCase()}${s.substring(1)}';
 }
 
 /// El resto de rutinas y el entreno libre, como una lista fina.
