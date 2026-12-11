@@ -6,6 +6,7 @@ import '../../core/app_theme.dart';
 import '../../core/database/app_database.dart';
 import '../../core/providers/clock_provider.dart';
 import '../../core/providers/settings_providers.dart';
+import '../../core/router/app_router.dart';
 import '../../core/services/settings_service.dart';
 import '../../core/utils/weight_format.dart';
 import '../../shared/date_labels.dart';
@@ -15,6 +16,7 @@ import '../../shared/widgets/line_chart_card.dart';
 import '../../shared/widgets/liquid_glass.dart';
 import '../history/providers/history_providers.dart';
 import 'providers/profile_providers.dart';
+import 'providers/year_review_providers.dart';
 import 'widgets/activity_heatmap_card.dart';
 import 'widgets/bodyweight_form_dialog.dart';
 import 'widgets/muscle_donut_card.dart';
@@ -52,6 +54,7 @@ class ProfileScreen extends ConsumerWidget {
       slivers: [
         const SliverToBoxAdapter(child: _BackupReminder()),
         SliverToBoxAdapter(child: _Highlights(entries: entries)),
+        const SliverToBoxAdapter(child: _YearReviewEntry()),
         SliverToBoxAdapter(
           child: LineChartCard(
             title: 'Peso corporal',
@@ -360,6 +363,56 @@ class _WeightRow extends ConsumerWidget {
 }
 
 /// Aviso para guardar una copia: los datos solo viven en este iPhone.
+/// Entrada al resumen del año («Tu 2026»); en enero, el que acaba de
+/// terminar.
+class _YearReviewEntry extends ConsumerWidget {
+  const _YearReviewEntry();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final year = defaultReviewYear(ref.watch(clockProvider)());
+    final review = ref.watch(yearReviewProvider(year)).valueOrNull;
+    if (review == null || review.isEmpty) return const SizedBox.shrink();
+    final unit = ref.watch(settingsProvider).weightUnit;
+    final text = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(AppSpace.page, 10, AppSpace.page, 0),
+      child: AppCard(
+        onTap: () => context.push(AppRoutes.yearReview(year)),
+        child: Row(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: AppColors.orange.withValues(alpha: 0.18),
+                borderRadius: BorderRadius.circular(11),
+              ),
+              child: const Icon(Icons.calendar_month_rounded, color: AppColors.orange),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Tu $year', style: text.titleMedium),
+                  Text(
+                    '${review.workouts} entrenos · '
+                    '${formatVolumeInUnit(review.volumeKg, unit)} · '
+                    '${review.prs} ${review.prs == 1 ? 'récord' : 'récords'}',
+                    style: text.labelMedium,
+                  ),
+                ],
+              ),
+            ),
+            Icon(Icons.chevron_right_rounded, color: AppColors.label3),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _BackupReminder extends ConsumerWidget {
   const _BackupReminder();
 

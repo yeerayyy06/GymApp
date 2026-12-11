@@ -125,18 +125,34 @@ class StreakSummary {
   bool get hasHistory => best > 0 || weeks.any((w) => w.sessions > 0);
 }
 
-StreakSummary computeStreakSummary(
-  Iterable<DateTime> sessionStarts,
-  DateTime now, {
-  Set<DateTime> restWeeks = const {},
-}) {
-  final counts = <DateTime, int>{};
-  for (final s in sessionStarts) {
-    final w = startOfWeek(s);
-    counts[w] = (counts[w] ?? 0) + 1;
+/// Cuenta para la racha: semana entrenada o recuperada.
+bool isActiveWeek(WeekStatus s) =>
+    s == WeekStatus.trained || s == WeekStatus.repaired;
+
+/// No suma, pero tampoco corta la racha (descanso, recuperable, en curso).
+bool keepsStreak(WeekStatus s) =>
+    s == WeekStatus.rest ||
+    s == WeekStatus.recoverable ||
+    s == WeekStatus.inProgress;
+
+/// Sesiones por semana y estado de cada semana según las reglas de la racha.
+class _WeekCalendar {
+  _WeekCalendar(
+    Iterable<DateTime> sessionStarts,
+    DateTime now,
+    Set<DateTime> restWeeks,
+  )   : current = startOfWeek(now),
+        rest = {for (final r in restWeeks) startOfWeek(r)} {
+    for (final s in sessionStarts) {
+      final w = startOfWeek(s);
+      counts[w] = (counts[w] ?? 0) + 1;
+    }
   }
-  final rest = {for (final r in restWeeks) startOfWeek(r)};
-  final current = startOfWeek(now);
+
+  final counts = <DateTime, int>{};
+  final Set<DateTime> rest;
+  final DateTime current;
+
   int sessionsIn(DateTime w) => counts[w] ?? 0;
 
   WeekStatus statusOf(DateTime w) {
@@ -149,21 +165,63 @@ StreakSummary computeStreakSummary(
     return WeekStatus.missed;
   }
 
-  bool isActive(WeekStatus s) =>
-      s == WeekStatus.trained || s == WeekStatus.repaired;
-  bool keepsRun(WeekStatus s) =>
-      s == WeekStatus.rest ||
-      s == WeekStatus.recoverable ||
-      s == WeekStatus.inProgress;
+  WeekRecord record(DateTime w) =>
+      WeekRecord(weekStart: w, sessions: sessionsIn(w), status: statusOf(w));
+}
+
+/// Estado de cada semana (lunes) desde la que contiene [from] hasta la que
+/// contiene [to], en orden, con las reglas de la racha.
+List<WeekRecord> weekRecords(
+  Iterable<DateTime> sessionStarts,
+  DateTime now, {
+  required DateTime from,
+  required DateTime to,
+  Set<DateTime> restWeeks = const {},
+}) {
+  final cal = _WeekCalendar(sessionStarts, now, restWeeks);
+  final last = startOfWeek(to);
+  return [
+    for (var w = startOfWeek(from); !w.isAfter(last); w = addDays(w, 7))
+      cal.record(w),
+  ];
+}
+
+/// Racha más larga en [weeks] (en orden cronológico), con las reglas de la
+/// racha.
+int longestRun(Iterable<WeekRecord> weeks) {
+  var best = 0;
+  var run = 0;
+  for (final w in weeks) {
+    if (isActiveWeek(w.status)) {
+      run++;
+      if (run > best) best = run;
+    } else if (!keepsStreak(w.status)) {
+      run = 0;
+    }
+  }
+  return best;
+}
+
+StreakSummary computeStreakSummary(
+  Iterable<DateTime> sessionStarts,
+  DateTime now, {
+  Set<DateTime> restWeeks = const {},
+}) {
+  final cal = _WeekCalendar(sessionStarts, now, restWeeks);
+  final counts = cal.counts;
+  final rest = cal.rest;
+  final current = cal.current;
+  int sessionsIn(DateTime w) => cal.sessionsIn(w);
+  WeekStatus statusOf(DateTime w) => cal.statusOf(w);
 
   // Racha actual: hacia atrás desde la semana en curso.
   var streak = 0;
   var cursor = current;
   while (true) {
     final st = statusOf(cursor);
-    if (isActive(st)) {
+    if (isActiveWeek(st)) {
       streak++;
-    } else if (!keepsRun(st)) {
+    } else if (!keepsStreak(st)) {
       break;
     }
     cursor = addDays(cursor, -7);
@@ -173,18 +231,11 @@ StreakSummary computeStreakSummary(
   var best = streak;
   final starts = [...counts.keys, ...rest];
   if (starts.isNotEmpty) {
-    var w = starts.reduce((a, b) => a.isBefore(b) ? a : b);
-    var run = 0;
-    while (!w.isAfter(current)) {
-      final st = statusOf(w);
-      if (isActive(st)) {
-        run++;
-        if (run > best) best = run;
-      } else if (!keepsRun(st)) {
-        run = 0;
-      }
-      w = addDays(w, 7);
-    }
+    final first = starts.reduce((a, b) => a.isBefore(b) ? a : b);
+    final run = longestRun([
+      for (var w = first; !w.isAfter(current); w = addDays(w, 7)) cal.record(w),
+    ]);
+    if (run > best) best = run;
   }
 
   final weeks = [
@@ -204,7 +255,7 @@ StreakSummary computeStreakSummary(
   return StreakSummary(
     current: streak,
     best: best,
-    activeWeeksLast12: weeks.where((w) => isActive(w.status)).length,
+    activeWeeksLast12: weeks.where((w) => isActiveWeek(w.status)).length,
     thisWeekCounts: sessionsIn(current) > 0 || rest.contains(current),
     // Solo tiene sentido recuperar si queda una racha que salvar.
     sessionsToRecover: recoverable && streak > 0

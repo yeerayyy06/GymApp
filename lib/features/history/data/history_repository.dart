@@ -7,6 +7,7 @@ import '../../../core/database/queries/previous_performance.dart';
 import '../../../core/domain/muscle_group.dart';
 import '../../../core/domain/pr.dart';
 import '../../../core/domain/set_metrics.dart';
+import '../../../core/domain/year_review.dart';
 import '../../../core/providers/clock_provider.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/utils/one_rep_max.dart';
@@ -489,6 +490,35 @@ class HistoryRepository {
     final exerciseId = owner.readTable(_db.loggedExercises).exerciseId;
     final rows = await _prSetsQuery(exerciseId: exerciseId).get();
     return computePrEvents(rows.map(_toPrRecord))[setId] ?? const <PrKind>{};
+  }
+
+  /// Series de trabajo completadas de sesiones TERMINADAS, con si batieron
+  /// un récord (mismas reglas que [watchPrEvents]): la base del resumen del
+  /// año.
+  Stream<List<ReviewSet>> watchReviewSets() {
+    return _prSetsQuery(includeExercise: true).watch().map((rows) {
+      final prs = computePrEvents(rows.map(_toPrRecord));
+      return [
+        for (final row in rows)
+          if (row.readTable(_db.workoutSessions) case final session
+              when session.endedAt != null)
+            () {
+              final set = row.readTable(_db.loggedSets);
+              final exercise = row.readTable(_db.exercises);
+              return ReviewSet(
+                sessionId: session.id,
+                sessionStart: session.startedAt,
+                sessionEnd: session.endedAt!,
+                exerciseId: exercise.id,
+                exerciseName: exercise.name,
+                weightKg: set.weightKg,
+                reps: set.reps,
+                primaryMuscles: exercise.primaryMuscles,
+                isPr: prs.containsKey(set.id),
+              );
+            }(),
+      ];
+    });
   }
 
   /// Últimos récords de sesiones TERMINADAS, más recientes primero, con las

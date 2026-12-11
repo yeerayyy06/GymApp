@@ -35,3 +35,20 @@ Future<void> saveTextFile({
     customMimeType: mimeType,
   );
 }
+
+/// Como [saveTextFile], con el contenido en bytes (p. ej. una imagen PNG).
+Future<void> saveBinaryFile({
+  required String fileName,
+  required Uint8List bytes,
+  required String mimeType,
+}) async {
+  final dot = fileName.lastIndexOf('.');
+  final hasExtension = dot > 0 && dot < fileName.length - 1;
+  await FileSaver.instance.saveFile(
+    name: hasExtension ? fileName.substring(0, dot) : fileName,
+    bytes: bytes,
+    ext: hasExtension ? fileName.substring(dot + 1) : '',
+    mimeType: MimeType.custom,
+    customMimeType: mimeType,
+  );
+}

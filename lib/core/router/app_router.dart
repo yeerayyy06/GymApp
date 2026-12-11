@@ -8,6 +8,7 @@ import '../../features/history/history_screen.dart';
 import '../../features/history/session_detail_screen.dart';
 import '../../features/onboarding/onboarding_screen.dart';
 import '../../features/profile/profile_screen.dart';
+import '../../features/profile/year_review_screen.dart';
 import '../../features/routines/routine_edit_screen.dart';
 import '../../features/routines/routines_screen.dart';
 import '../../features/settings/settings_screen.dart';
@@ -24,6 +25,7 @@ abstract final class AppRoutes {
 
   static String historySession(String id) => '$history/session/$id';
   static String historyExercise(String id) => '$history/exercise/$id';
+  static String yearReview(int year) => '$profile/year/$year';
 }
 
 final goRouterProvider = Provider<GoRouter>((ref) {
@@ -121,6 +123,13 @@ final goRouterProvider = Provider<GoRouter>((ref) {
                   GoRoute(
                     path: 'settings',
                     builder: (context, state) => const SettingsScreen(),
+                  ),
+                  GoRoute(
+                    path: 'year/:year',
+                    builder: (context, state) => YearReviewScreen(
+                      year: int.tryParse(state.pathParameters['year'] ?? '') ??
+                          DateTime.now().year,
+                    ),
                   ),
                 ],
               ),
